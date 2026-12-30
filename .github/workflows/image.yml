@@ -37,3 +37,5 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository }}:latest
             ghcr.io/${{ github.repository }}:${{ github.sha }}
+      - if: github.event_name != 'pull_request'
+        run: tests/install.sh

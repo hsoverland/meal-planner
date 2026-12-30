@@ -10,12 +10,16 @@ start() { docker run -d --name "$name" -p 18095:8000 -e DATA_DIR=/storage/data -
   docker logs "$name"; echo "FAIL: did not start"; exit 1; }
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
+check() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1 (got $2, wanted $3)"; exit 1; fi; }
+code() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H "Origin: $url" "$@"; }
+
 start
-curl -fs "$url/" | grep -q "Meal planner" && echo "ok: page loads"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/me")" = 401 ] && echo "ok: needs an account"
-curl -fs -H 'Content-Type: application/json' -H "Origin: $url" -d '{"username":"smoke","name":"Smoke","password":"smoke-test-1"}' "$url/api/setup" >/dev/null
-[ "$(docker exec "$name" sh -c 'awk "/^Uid/{print \$2}" /proc/1/status')" = 568 ] && echo "ok: not running as root"
-[ "$(docker exec "$name" stat -c %u /storage/data)" = 568 ] && echo "ok: data belongs to the apps user"
+check "page loads" "$(code "$url/")" 200
+check "first account" "$(code -d '{"username":"smoke","name":"Smoke","password":"smoke-test-1"}' "$url/api/setup")" 200
+check "strangers are refused" "$(code "$url/api/me")" 401
+check "no second first account" "$(code -d '{"username":"other","name":"Other","password":"smoke-test-1"}' "$url/api/setup")" 403
+check "not running as root" "$(docker exec "$name" awk '/^Uid/{print $2}' /proc/1/status)" 568
+check "data belongs to the apps user" "$(docker exec "$name" stat -c %u /storage/data)" 568
 docker rm -f "$name" >/dev/null
 start
-curl -fs -H 'Content-Type: application/json' -H "Origin: $url" -d '{"username":"smoke","password":"smoke-test-1"}' "$url/api/login" >/dev/null && echo "ok: account survives a new container"
+check "account survives a new container" "$(code -d '{"username":"smoke","password":"smoke-test-1"}' "$url/api/login")" 200
