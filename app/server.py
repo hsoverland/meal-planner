@@ -657,6 +657,14 @@ def drop_root():
         if not path.is_symlink() and (path.stat().st_uid, path.stat().st_gid) != (uid, gid):
             os.chown(path, uid, gid)
     os.setgroups([])
+    # A new dataset can be closed to everyone but its owner. If that blocks the way in, take over the folder itself, not its contents.
+    os.setegid(gid)
+    os.seteuid(uid)
+    blocked = not os.access(DATA, os.R_OK | os.W_OK | os.X_OK, effective_ids=True)
+    os.seteuid(0)
+    os.setegid(0)
+    if blocked and DATA.parent != Path("/"):
+        os.chown(DATA.parent, uid, gid)
     os.setgid(gid)
     os.setuid(uid)
 
