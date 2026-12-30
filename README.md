@@ -117,7 +117,25 @@ Aisles: `Produce`, `Dairy, eggs and tofu`, `Frozen`, `Pantry`, `Bakery`, `Other`
 - The admin can reset someone's password or delete their account under Account.
 - Forgot the admin password? In TrueNAS, open the shell for the `meal-planner` container and run `python /app/server.py --reset YOUR-USER-NAME`.
 - Everything is in the `data` folder. The app also keeps daily copies in `data/backups`, for the last 14 days with changes. Add the dataset to your snapshots too.
-- To update, use **Update** on the app in TrueNAS when it's offered. If it isn't, go to **Apps > Configuration > Manage Container Images**, pull `ghcr.io/hsoverland/meal-planner` with the tag `latest`, then stop and start the app.
+- For updates, see [Updates](#updates).
+
+## Updates
+
+The YAML always points at the newest version, so you never have to edit it to update. Pick either way:
+
+**Automatic.** In TrueNAS, go to **System > Advanced Settings > Cron Jobs > Add**:
+
+- **Command:** `midclt call -j app.pull_images meal-planner`
+- **Run As User:** `root`
+- **Schedule:** daily, at a time you're awake, because the update notification goes out then. The app is offline for a few seconds while it restarts.
+
+**By hand.** Run `sudo midclt call -j app.pull_images meal-planner` in **System > Shell**.
+
+Both download the newest version and restart the app. If you gave the app another name in TrueNAS, use that name.
+
+**Notifications.** In the app, open **Account > Notifications** and tap **Turn on**, once on each phone or computer. It needs the `https://` address, and on iPhone the app has to be on your Home Screen first. Admins hear when a version is ready to install. Everyone hears once it's installed.
+
+The server checks GitHub every 3 hours for new versions. To turn that off, add `UPDATE_CHECK: "off"` under `environment` in the YAML. Notifications travel through Google, Apple, Mozilla or Microsoft, depending on the browser. They're encrypted, so those services can't read them.
 
 ## If it doesn't work
 
@@ -131,8 +149,10 @@ Open the app in TrueNAS and check its logs.
 
 ## For developers
 
-There's no build step and nothing to install: `DATA_DIR=./data python3 app/server.py`, then open http://localhost:8000. Every push to `main` is tested and published as a new image. To test an image yourself:
+There's no build step. Notifications need `pip install cryptography`; everything else runs without it: `DATA_DIR=./data python3 app/server.py`, then open http://localhost:8000. Every push to `main` is tested and published as a new image. To test an image yourself:
 
 ```
 docker build -t meal-planner:test . && tests/smoke.sh meal-planner:test
 ```
+
+To announce a version, raise the number in `app/version.json` and list what's new. Changes pushed without a new number are published quietly.

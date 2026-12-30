@@ -100,6 +100,7 @@ async function refresh() {
   if (!ME || waiting()) return;
   try {
     const g = gid, r = await api('GET', `/api/g/${g}/rev`), moved = r.group !== groupMark;
+    if (r.app) newer(r.app);
     if (g !== gid || waiting() || typing()) return;
     if (moved) setMe(await api('GET', '/api/me'));
     if (moved || r.rev !== S.rev) { await loadGroup(); redraw(); }
@@ -108,6 +109,65 @@ async function refresh() {
     else if (e.code === 404) { setMe(await api('GET', '/api/me')); await loadGroup(); render(); }
   }
 }
+/* ---------- app updates ---------- */
+const VERSION = document.documentElement.dataset.version;
+// The server was updated while this page was open.
+function newer(v) {
+  if (!VERSION || v === VERSION || $('#newer').innerHTML) return;
+  $('#newer').innerHTML = '<span>The app was updated.</span><button data-a="reload">Reload</button>';
+}
+const pushable = () => isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const subscription = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
+async function subscribe() {
+  const reg = await navigator.serviceWorker.ready, { key } = await api('GET', '/api/push');
+  const options = { userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) };
+  let sub;
+  try { sub = await reg.pushManager.subscribe(options); }
+  catch (e) {   // signed up with an older key
+    const old = e.name === 'InvalidStateError' && await reg.pushManager.getSubscription();
+    if (!old) throw e;
+    await old.unsubscribe();
+    sub = await reg.pushManager.subscribe(options);
+  }
+  await api('POST', '/api/push', sub.toJSON());
+  store.set('mp-push', true);
+}
+async function unsubscribe() {
+  store.set('mp-push', false);
+  const sub = pushable() && await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+  if (!sub) return;
+  await api('DELETE', '/api/push', { endpoint: sub.endpoint }).catch(() => {});
+  await sub.unsubscribe();
+}
+// Phones replace these addresses now and then, so send the current one each time the app opens.
+const keepPush = () => { if (pushable() && store.get('mp-push', false) && Notification.permission === 'granted') subscribe().catch(() => {}); };
+async function drawPush() {
+  const box = $('#push');
+  if (!box) return;
+  const ios = /iPhone|iPad/.test(navigator.userAgent);
+  if (!isSecureContext) box.textContent = 'Open the app through its https address to get notifications.';
+  else if (!pushable()) box.textContent = ios && !installed() ? 'On iPhone, add the app to your Home Screen first, then turn this on from there.' : 'This browser can’t show notifications.';
+  else if (Notification.permission === 'denied') box.textContent = 'Notifications are blocked for this app. Allow them in your phone or browser settings first.';
+  else {
+    const on = store.get('mp-push', false) && Notification.permission === 'granted' && !!await subscription();
+    box.innerHTML = on ? '<p>On for this device. You’ll hear when the app is updated.</p><div class="acts"><button data-a="pushtest">Send a test</button><button data-a="pushoff">Turn off</button></div>'
+      : '<p>Get a notification when the app is updated.</p><div class="acts"><button class="main" data-a="pushon">Turn on</button></div>';
+  }
+}
+const askPush = () => ME && installed() && pushable() && Notification.permission === 'default' && !store.get('mp-noask', false)
+  ? '<div class="note thaw ask"><p>Want a notification when the app is updated?</p><div class="acts"><button data-a="pushon">Turn on</button><button data-a="pushno">No thanks</button></div></div>' : '';
+const UPDATE = 'midclt call -j app.pull_images meal-planner';
+async function updatesDialog() {
+  let v;
+  try { v = await api('GET', '/api/version'); } catch (e) { return toast(e.message); }
+  const list = l => `<ul>${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  open('Updates', (v.ready ? `<h3>Version ${esc(v.ready.version)} is ready to install</h3>${list(v.ready.notes)}
+    <p>If you set up automatic updates, it installs by itself. To install it now, run this in the TrueNAS shell:</p><pre>sudo ${UPDATE}</pre><div class="acts"><button class="main" data-a="copycmd">Copy</button></div>` : '')
+    + `<h3>You have version ${esc(v.version)}</h3>${list(v.notes)}${!v.ready && ME.user.admin ? '<p class="hint">You have the newest version.</p>' : ''}`);
+}
+function go(hash) { if (hash === '#updates' && ME) { history.replaceState(null, '', '#' + tab); updatesDialog(); } }
+
 async function switchGroup(id) {
   await flush();
   const old = gid;
@@ -371,7 +431,7 @@ function todayView() {
     <section class="dayv"><div class="top"><div class="ttl"><h2>${title}</h2><p>${title === LONG[i] ? '' : LONG[i] + ', '}${nice(date)}${date === now ? '' : ' <button class="link" data-a="today">Back to today</button>'}</p></div>${people()}</div>
       ${all.length ? `<div class="sum"><span><b>${Math.round(t.cal).toLocaleString()}</b>${mine ? ` of ${goal.toLocaleString()}` : ''} cal</span><span>${Math.round(t.protein)} g protein</span><span>${Math.round(t.sodium).toLocaleString()} mg sodium</span></div>
       ${mine ? `<div class="meter" aria-hidden="true"><i style="width:${Math.min(100, t.cal / goal * 100)}%"></i></div>` : ''}${t.unknown ? `<p class="tot">${t.unknown} without numbers</p>` : ''}` : w.meals.length ? '' : `<div class="start"><p>Nothing is planned this week.</p><button class="main" data-a="fill">Fill the week</button></div>`}
-      ${rice.map(p => `<p class="note thaw">${esc(p.text)}</p>`).join('')}${thaw.length ? `<p class="note thaw">For tomorrow, move ${esc(thaw.join(' and '))} from the freezer to the fridge.</p>` : ''}${hero}<div class="lines">${rows}</div><button class="more" data-a="pick" data-d="${i}" data-s="extra">Add something else</button></section>
+      ${askPush()}${rice.map(p => `<p class="note thaw">${esc(p.text)}</p>`).join('')}${thaw.length ? `<p class="note thaw">For tomorrow, move ${esc(thaw.join(' and '))} from the freezer to the fridge.</p>` : ''}${hero}<div class="lines">${rows}</div><button class="more" data-a="pick" data-d="${i}" data-s="extra">Add something else</button></section>
     <aside class="side" aria-label="Groceries">${sideList(w)}</aside></div>`;
 }
 function sideList(w) {
@@ -673,10 +733,13 @@ function settingsDialog() {
     <p style="margin:10px 0">A portion of 1 is the recipe as written, and those add up to about 2,000 calories a day. <span id="fit"></span></p>
     <div class="acts"><button class="main">Save</button><button type="button" data-a="fit">Match portion to calories</button></div></form>
     <h3>Phone app</h3><p>${how}</p>
+    <h3>Notifications</h3><div id="push"></div>
+    ${VERSION ? `<h3>Version ${esc(VERSION)}</h3><div class="acts"><button data-a="updates">What’s new</button></div>` : ''}
     <h3>Your data</h3><div class="acts"><button data-a="exportrec">Export this group’s added recipes</button><button data-a="backup">Download this group’s backup</button></div>
     <details><summary>Change password</summary><form data-f="password"><label class="f">Current password<input name="old" type="password" autocomplete="current-password" required></label><label class="f" style="margin-top:8px">New password<input name="new" type="password" autocomplete="new-password" minlength="8" required></label><p style="margin-top:8px"><button>Change password</button></p></form></details>
     ${ME.user.admin && ME.users.length > 1 ? `<details><summary>Everyone’s accounts</summary>${ME.users.filter(u => u.id !== ME.user.id).map(u => `<div class="person"><span>${esc(u.name)} <small>(${esc(u.username)})</small></span><button data-a="resetpw" data-id="${esc(u.id)}" data-n="${esc(u.name)}">Reset password</button><button class="danger" data-a="deluser" data-id="${esc(u.id)}" data-n="${esc(u.name)}">Delete</button></div>`).join('')}</details>` : ''}
     <p><button class="danger" data-a="logout">Sign out</button></p>`);
+  drawPush();
 }
 function groupsDialog() {
   const g = group(), owner = g.owner === ME.user.id;
@@ -711,7 +774,8 @@ async function enter(o) {
   store.set('mp-user', o.user.id);
   setMe(o); await loadGroup();
   if (/^#join/.test(location.hash)) history.replaceState(null, '', '#' + tab);
-  render(); flush();
+  const at = location.hash;
+  render(); flush(); keepPush(); go(at);
 }
 async function acceptInvite(code) {
   const o = await api('POST', '/api/join', { code });
@@ -1085,7 +1149,19 @@ const act = {
   resetpw(d) { const p = prompt(`New password for ${d.n} (8 or more characters)`); if (p) account(async () => { await api('PUT', '/api/users/' + d.id, { password: p }); toast('Password changed. Let them know.'); }); },
   deluser(d) { if (confirm(`Delete ${d.n}’s account? This can’t be undone.`)) account(async () => { setMe(await api('DELETE', '/api/users/' + d.id)); render(); settingsDialog(); }); },
   fit() { const f = $('#dlg form[data-f=me]').elements, c = num(f.cal.value); if (c) { f.size.value = Math.min(5, Math.max(.1, suggest(c))); $('#fit').textContent = `Set to ${f.size.value} for ${c.toLocaleString()} calories. Tap Save to keep it.`; } },
-  logout() { if (waiting() && !confirm('Some changes haven’t synced and will be lost. Sign out anyway?')) return; account(async () => { await api('POST', '/api/logout'); await forget(); gate('login'); }); },
+  logout() { if (waiting() && !confirm('Some changes haven’t synced and will be lost. Sign out anyway?')) return; account(async () => { await unsubscribe().catch(() => {}); await api('POST', '/api/logout'); await forget(); gate('login'); }); },
+  reload() { location.reload(); },
+  updates() { updatesDialog(); },
+  copycmd() { navigator.clipboard.writeText('sudo ' + UPDATE).then(() => toast('Copied'), () => toast('Couldn’t copy. Select the text instead.')); },
+  async pushon() {
+    // Ask first: iPhones only allow the question straight from a tap.
+    if (await Notification.requestPermission() !== 'granted') { toast('Notifications weren’t allowed'); drawPush(); return render(); }
+    try { await subscribe(); toast('Notifications are on'); } catch (e) { toast(e instanceof ApiError ? e.message : 'Couldn’t turn on notifications. Try again.'); }
+    drawPush(); render();
+  },
+  async pushoff() { await unsubscribe().catch(() => {}); drawPush(); toast('Notifications are off'); },
+  pushno() { store.set('mp-noask', true); render(); toast('You can turn them on later under Account'); },
+  async pushtest(d, el) { el.disabled = true; try { await api('POST', '/api/push/test'); toast('Sent. It should arrive in a few seconds.'); } catch (e) { toast(e.message); } el.disabled = false; },
   view(d) { viewRecipe(d.id); }, edit(d) { editExisting(d.id); },
   restore(d) { change1(['recipes', d.id], null); render(); viewRecipe(d.id); },
   delrec(d) {
@@ -1172,7 +1248,7 @@ document.addEventListener('submit', async e => {
 });
 document.addEventListener('toggle', e => { if (e.target.dataset?.s) store.set(e.target.dataset.s, e.target.open); }, true);
 $('#dlg').addEventListener('cancel', () => { queue = []; });
-addEventListener('hashchange', () => { if (/^#join/.test(location.hash)) return void begin().catch(() => {}); const t = location.hash.slice(1); if (ME && t !== tab && TABS.includes(t)) { tab = t; render(); } });
+addEventListener('hashchange', () => { go(location.hash); if (/^#join/.test(location.hash)) return void begin().catch(() => {}); const t = location.hash.slice(1); if (ME && t !== tab && TABS.includes(t)) { tab = t; render(); } });
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; });
 // Left open overnight, the app moves on to the new day by itself.
 let lastDate = iso(new Date());
@@ -1186,5 +1262,8 @@ function newDay() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S) { newDay(); refresh(); } });
 addEventListener('online', () => S && refresh());
 setInterval(() => { if (!document.hidden && S) { newDay(); refresh(); } }, 6000);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.go) go(e.data.go); });
+}
 begin().catch(() => { $('#main').innerHTML = '<p class="empty">Can’t reach the server. Check that the app is running, then reload.</p>'; });

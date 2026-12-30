@@ -20,6 +20,7 @@ check "strangers are refused" "$(code "$url/api/me")" 401
 check "no second first account" "$(code -d '{"username":"other","name":"Other","password":"smoke-test-1"}' "$url/api/setup")" 403
 check "not running as root" "$(docker exec "$name" awk '/^Uid/{print $2}' /proc/1/status)" 568
 check "data belongs to the apps user" "$(docker exec "$name" stat -c %u /storage/data)" 568
+check "notifications work in the image" "$(docker exec "$name" python -c 'import sys; sys.path.insert(0, "/app"); import push; print(len(push.unb64(push.public_key(push.new_key()))))')" 65
 docker rm -f "$name" >/dev/null
 start
 check "account survives a new container" "$(code -d '{"username":"smoke","password":"smoke-test-1"}' "$url/api/login")" 200

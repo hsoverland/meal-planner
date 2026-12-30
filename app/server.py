@@ -1,8 +1,9 @@
-"""Meal planner server. Standard library only, so the stock python image is enough.
+"""Meal planner server. Needs only the standard library, plus cryptography for notifications (see push.py).
 
 Environment:
   DATA_DIR   where everything is saved (default /data)
   PORT       port to listen on (default 8000)
+  UPDATE_CHECK  set to "off" to stop looking for new versions on GitHub
   PUID/PGID  when started as root, the user and group to run as (default 568, the TrueNAS apps user)
 
 Forgot the admin password? Run this in the container's shell:
@@ -30,16 +31,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
+import push
+
 APP = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8000"))
 MAX_BODY = 2_000_000
+RELEASE = json.loads((APP / "version.json").read_text("utf-8"))
+VERSION = RELEASE["version"]
 SESSION_DAYS, INVITE_DAYS = 180, 7
 KEY = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,30}$")
 LOCK = threading.RLock()
 GROUP_EMPTY = {"rev": 0, "weeks": {}, "recipes": {}, "items": {}, "pantry": {}}
 AUTH_EMPTY = {"users": {}, "sessions": {}, "groups": {}, "invites": {}}
+PUSH_EMPTY = {"key": "", "subs": {}, "ran": "", "told": "", "latest": None}
 FAILS = {}   # sign-in failures by user name: [count, time of last]
 
 
@@ -78,6 +84,63 @@ def save(name, data):
 auth = lambda: read("auth.json", AUTH_EMPTY)
 save_auth = lambda a: save("auth.json", a)
 group_file = lambda gid: f"group-{gid}.json"
+
+
+# ---------- update notices ----------
+def notify(message, admins=False, only=None):
+    """Send to every device that asked for notices. The network part runs outside the lock."""
+    with LOCK:
+        p, users = read("push.json", PUSH_EMPTY), auth()["users"]
+        subs = {k: s for k, s in p["subs"].items()
+                if s["uid"] in users and (only is None or s["uid"] == only) and (not admins or users[s["uid"]]["admin"])}
+    results = {k: push.send(p["key"], s, message) for k, s in subs.items()} if push.READY else {}
+    gone = [k for k, r in results.items() if r == "gone"]
+    if gone:
+        with LOCK:
+            p = read("push.json", PUSH_EMPTY)
+            for k in gone:
+                p["subs"].pop(k, None)
+            save("push.json", p)
+    return list(results.values())
+
+
+def first_note(notes):
+    return notes[0] if notes else "Tap to see what's new."
+
+
+def check_updates():
+    """Tell everyone after an update is installed, and tell admins when one is ready to install."""
+    with LOCK:
+        p = read("push.json", PUSH_EMPTY)
+        ran, p["ran"] = p["ran"], VERSION
+        if ran != VERSION:
+            save("push.json", p)
+    if ran and push.number(VERSION) > push.number(ran):
+        notify({"title": f"Meal planner was updated to {VERSION}", "body": first_note(RELEASE["notes"]), "url": "/#updates"})
+    if os.environ.get("UPDATE_CHECK", "").lower() == "off":
+        return
+    new = push.latest()
+    if not new:
+        return
+    with LOCK:
+        p = read("push.json", PUSH_EMPTY)
+        fresh = push.number(new["version"]) > push.number(VERSION) and p["told"] != new["version"]
+        if p["latest"] != new or fresh:
+            p["latest"] = new
+            if fresh:
+                p["told"] = new["version"]
+            save("push.json", p)
+    if fresh:
+        notify({"title": f"Meal planner {new['version']} is ready to install", "body": first_note(new["notes"]), "url": "/#updates"}, admins=True)
+
+
+def watch_updates():
+    while True:
+        try:
+            check_updates()
+        except Exception as e:   # a notice must never take the planner down
+            print(f"Update check failed: {e}", flush=True)
+        time.sleep(3 * 3600)
 
 
 # ---------- accounts ----------
@@ -387,7 +450,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if path in self.FILES:
             name, ctype = self.FILES[path]
-            return self.send(200, (APP / name).read_bytes(), ctype)
+            data = (APP / name).read_bytes()
+            if name == "index.html":
+                data = data.replace(b'data-version=""', f'data-version="{VERSION}"'.encode())
+            return self.send(200, data, ctype)
         self.run(path, None)
 
     def do_POST(self):
@@ -600,7 +666,64 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             a = auth()
             self.member(a, gid)
-            self.send(200, {"rev": read(group_file(gid), GROUP_EMPTY)["rev"], "group": group_mark(a, gid)})
+            self.send(200, {"rev": read(group_file(gid), GROUP_EMPTY)["rev"], "group": group_mark(a, gid), "app": VERSION})
+
+    # ----- notifications -----
+    def version(self, _):
+        with LOCK:
+            a = auth()
+            admin = a["users"][self.who(a)]["admin"]
+            new = read("push.json", PUSH_EMPTY)["latest"]
+        out = {"version": VERSION, "notes": RELEASE["notes"]}
+        if admin and new and push.number(new["version"]) > push.number(VERSION):
+            out["ready"] = new
+        self.send(200, out)
+
+    def push_key(self, _):
+        with LOCK:
+            self.who(auth())
+            if not push.READY:
+                raise Problem(501, "Notifications aren't available on this server.")
+            p = read("push.json", PUSH_EMPTY)
+            if not p["key"]:
+                p["key"] = push.new_key()
+                save("push.json", p)
+        self.send(200, {"key": push.public_key(p["key"])})
+
+    def push_on(self, body):
+        endpoint, keys = str(body.get("endpoint", "")), body.get("keys")
+        try:
+            good = push.allowed(endpoint) and len(endpoint) < 1000 and len(push.unb64(keys["p256dh"])) == 65 and len(push.unb64(keys["auth"])) == 16
+        except (TypeError, KeyError, ValueError):
+            good = False
+        if not good:
+            raise Problem(400, "This browser's notification service isn't supported.")
+        with LOCK:
+            uid = self.who(auth())
+            p = read("push.json", PUSH_EMPTY)
+            p["subs"][sha(endpoint)] = {"uid": uid, "endpoint": endpoint, "p256dh": keys["p256dh"], "auth": keys["auth"], "at": time.time()}
+            mine = sorted((k for k, s in p["subs"].items() if s["uid"] == uid), key=lambda k: p["subs"][k]["at"])
+            for k in mine[:-20]:
+                del p["subs"][k]
+            save("push.json", p)
+        self.send(200, {"ok": True})
+
+    def push_off(self, body):
+        with LOCK:
+            uid = self.who(auth())
+            p, k = read("push.json", PUSH_EMPTY), sha(str(body.get("endpoint", "")))
+            if p["subs"].get(k, {}).get("uid") == uid:
+                del p["subs"][k]
+                save("push.json", p)
+        self.send(200, {"ok": True})
+
+    def push_test(self, _):
+        with LOCK:
+            uid = self.who(auth())
+        results = notify({"title": "Notifications are on", "body": "You'll hear from the meal planner when it's updated.", "url": "/"}, only=uid)
+        if "ok" not in results:
+            raise Problem(500, "The notification couldn't be sent. Check that the server can reach the internet.")
+        self.send(200, {"ok": True})
 
     def change(self, body, gid):
         with LOCK:
@@ -633,7 +756,10 @@ ROUTES = [("GET", "/api/me", Handler.me), ("PUT", "/api/me", Handler.edit_me),
           ("DELETE", f"/api/groups/{ID}/members/{ID}", Handler.leave),
           ("PUT", f"/api/users/{ID}", Handler.admin_reset), ("DELETE", f"/api/users/{ID}", Handler.admin_delete),
           ("GET", f"/api/g/{ID}/state", Handler.state), ("GET", f"/api/g/{ID}/rev", Handler.rev),
-          ("PATCH", f"/api/g/{ID}", Handler.change)]
+          ("PATCH", f"/api/g/{ID}", Handler.change),
+          ("GET", "/api/version", Handler.version), ("GET", "/api/push", Handler.push_key),
+          ("POST", "/api/push", Handler.push_on), ("DELETE", "/api/push", Handler.push_off),
+          ("POST", "/api/push/test", Handler.push_test)]
 
 
 def reset_from_shell(username):
@@ -679,5 +805,6 @@ if __name__ == "__main__":
         reset_from_shell(sys.argv[2])
     else:
         auth()
-        print(f"Meal planner listening on port {PORT}", flush=True)
+        print(f"Meal planner {VERSION} listening on port {PORT}", flush=True)
+        threading.Thread(target=watch_updates, daemon=True).start()
         ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

@@ -35,7 +35,9 @@ main{padding:0 28px 48px;max-width:1500px;margin:auto}
 .gate{max-width:400px;margin:4vh auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px;display:grid;gap:12px}
 .gate .err:empty{display:none}
 #status{background:var(--amberbg);color:var(--amber);text-align:center;padding:6px 16px;font-size:14px}
-#status:empty{display:none}
+#status:empty,#newer:empty{display:none}
+#newer{display:flex;justify-content:center;align-items:center;gap:12px;background:var(--tint);color:var(--green);font-weight:600;padding:6px 16px}
+pre{background:var(--soft);border-radius:10px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .ttl h2{font-size:30px;letter-spacing:-.02em;line-height:1.15}
 .ttl p{color:var(--mute);font-size:15px}
 .link{border:0;background:none;color:var(--green);font-weight:600;padding:0 4px;min-height:32px}
@@ -186,7 +188,7 @@ form[data-f=print]>*+*{margin-top:14px}
   body[data-tab=week]{page:wide}
   .cols{columns:2;column-gap:24px}.aisle{break-inside:auto}.aisle h3{break-after:avoid}
   .hero,.hero.none{background:none;color:#000;border:1px solid #aaa}.home{display:block}
-  header,.noprint,#status,#toast,.item button,details,.meter,.strip,.side,.more{display:none!important}
+  header,.noprint,.ask,#newer,#status,#toast,.item button,details,.meter,.strip,.side,.more{display:none!important}
   body{font-size:11pt;padding:0!important}main{padding:0!important;max-width:none}
   .bar{padding:0 0 10px}.ttl h2{font-size:20pt}
   .wtable{display:block;overflow:visible;margin:0}table{min-width:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
