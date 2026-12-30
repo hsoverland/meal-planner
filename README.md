@@ -27,7 +27,7 @@ You can start with the first and switch later. Your data stays in the dataset.
 
 1. Go to **Apps > Discover Apps**, open the three-dot menu and pick **Install via YAML**.
 2. Name it `meal-planner` and paste in the file.
-3. Change `tank` to your pool's name (one place, or two in the Tailscale file).
+3. Change `tank` to your pool's name (one line, marked `<-- your pool`).
 4. Save, and wait for it to say Running.
 
 - At home, open `http://YOUR-TRUENAS-IP:8095`.
