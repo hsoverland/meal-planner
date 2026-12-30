@@ -6,46 +6,32 @@ A self-hosted vegetarian meal planner. Plan the week, get one grocery list for e
 
 In TrueNAS SCALE 24.10 or newer, go to **Datasets** and create one called `meal-planner` in your pool. Your plans, accounts and backups are kept there.
 
-## 2. Choose an install
-
-| | [`truenas.yaml`](truenas.yaml) | [`truenas-tailscale.yaml`](truenas-tailscale.yaml) |
-| --- | --- | --- |
-| Use it in a browser at home | Yes | Yes |
-| Install it as a phone app, with offline use | No | Yes |
-| Reach it from the store | No | Yes |
-| Needs a Tailscale account | No | Yes |
-
-You can start with the first and switch later. Your data stays in the dataset.
-
-**Only for the Tailscale version, first:**
-
-1. Create an account at tailscale.com and install the Tailscale app on your phone.
-2. In the Tailscale admin console, open **DNS**. Turn on **MagicDNS** and **HTTPS Certificates**.
-3. Go to **Settings > Keys** and generate an auth key. You'll paste it into TrueNAS in place of `PASTE-YOUR-AUTH-KEY-HERE`. Don't save it in this repo.
-
-## 3. Install
+## 2. Install
 
 1. Go to **Apps > Discover Apps**, open the three-dot menu and pick **Install via YAML**.
-2. Name it `meal-planner` and paste in the file.
-3. Change `tank` to your pool's name (one line, marked `<-- your pool`).
-4. Save, and wait for it to say Running.
+2. Name it `meal-planner` and paste in [`truenas.yaml`](truenas.yaml).
+3. Change `tank` to your pool's name, on the line marked `<-- your pool`.
+4. Save, and wait for it to say Running. Then open `http://YOUR-TRUENAS-IP:8095`.
 
-- At home, open `http://YOUR-TRUENAS-IP:8095`.
-- With Tailscale, open `https://meals.YOUR-TAILNET.ts.net`. The exact address is in the Tailscale admin console under Machines. The first visit can take a minute while the certificate is made.
+**Already installed from the zip?** Your data is already in the right place. Edit the app in TrueNAS and replace its YAML with the new file. The old `app` folder isn't used any more.
 
-After it connects, turn on **Disable key expiry** for the `meals` machine in the Tailscale console, so it doesn't sign out in a few months.
-
-**Already installed from the zip?** Your data is already in the right place. Edit the app in TrueNAS and replace its YAML with the new file. The old `app` folder isn't used any more. With Tailscale, your sign-in is kept too.
-
-## 4. Create your account
+## 3. Create your account
 
 Open the app straight after installing it. The first person to open it creates the admin account, so do that before sharing the address. After that, new people need an invite.
 
 If you used the first version of this app, your old plan and recipes move into your new account by themselves.
 
-## 5. Put it on your phone
+## 4. Use it away from home, and as a phone app
 
-Turn on Tailscale on the phone and open the `https://` address.
+This needs [Tailscale](https://tailscale.com) running on your TrueNAS server and on your phone. With both on, `http://YOUR-SERVER'S-TAILSCALE-IP:8095` works in a browser from anywhere.
+
+Phones only install apps from an `https://` address. To get one:
+
+1. In the Tailscale admin console, open **DNS** and turn on **MagicDNS** and **HTTPS Certificates**.
+2. In TrueNAS, open the shell of your Tailscale app's container and run `tailscale serve --bg --https=8443 http://127.0.0.1:8095`. The Tailscale app needs **Host Network** turned on.
+3. On your phone, open the address it prints, like `https://YOUR-SERVER.YOUR-TAILNET.ts.net:8443`.
+
+Then add it to your home screen:
 
 - **iPhone:** in Safari, tap Share, then **Add to Home Screen**.
 - **Android:** in Chrome, open Account in the app and tap **Install on this device**, or use the Chrome menu.
@@ -84,8 +70,8 @@ If the app has an amount wrong, tap **Edit** and type the real one.
 
 ## Sharing with someone
 
-1. In the app, tap the group name in the top right, then **Invite someone**. Create the link while you're on the `https://` address, because the link uses whatever address you have open.
-2. Give them access to the app in Tailscale: in the admin console, open **Machines**, find `meals` and choose **Share**. They need the Tailscale app and their own account. They only get access to this one machine.
+1. In the app, tap the group name in the top right, then **Invite someone**. Create the link from an address they can open too, because the link uses whatever address you have open.
+2. At home, they only need your Wi-Fi. To use it elsewhere, they need the Tailscale app and access to your server. Sharing the server in Tailscale can also expose its other apps and the TrueNAS page, so use Tailscale's access controls to allow them only port 8443.
 3. They open your invite link and create their own user name and password.
 
 Everyone in a group shares the calendar, recipes and grocery list. Tap a meal to choose who's eating, change someone's portion, or add guests. You can belong to more than one group, for example one shared and one just for you.
