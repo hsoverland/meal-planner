@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meal planner</title>
+<meta name="theme-color" content="#1f5a41">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Meals">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="out">
+<p id="status" role="status"></p>
+<header>
+  <h1>Meal planner</h1>
+  <nav aria-label="Main">
+    <button data-a="tab" data-v="today">Today</button>
+    <button data-a="tab" data-v="week">Week</button>
+    <button data-a="tab" data-v="groceries">Shop</button>
+    <button data-a="tab" data-v="recipes">Recipes</button>
+  </nav>
+  <button id="grp" data-a="groups" title="Groups"></button>
+  <button id="me" data-a="settings" aria-label="Account" title="Account"></button>
+</header>
+<main id="main"><p class="empty">Loading…</p></main>
+<dialog id="dlg" aria-labelledby="dlgt"></dialog>
+<div id="sheet" aria-hidden="true"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

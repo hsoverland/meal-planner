@@ -1,0 +1,17 @@
+# Meal planner for your home network.
+# Paste into TrueNAS: Apps > Discover Apps > three-dot menu > Install via YAML.
+# Change "tank" to your pool's name. Create a dataset called meal-planner there first.
+services:
+  meal-planner:
+    image: ghcr.io/hsoverland/meal-planner:latest
+    restart: unless-stopped
+    ports:
+      - "8095:8000"
+    environment:
+      DATA_DIR: /storage/data
+    volumes:
+      - type: bind
+        source: /mnt/tank/meal-planner   # <-- your pool
+        target: /storage
+        bind:
+          create_host_path: false        # stops with an error if the path is wrong

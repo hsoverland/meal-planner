@@ -1,0 +1,50 @@
+# Meal planner with a private https address, so phones can install it and use it away from home.
+# Paste into TrueNAS: Apps > Discover Apps > three-dot menu > Install via YAML.
+# 1. Change "tank" to your pool's name in BOTH places. Create a dataset called meal-planner there first.
+# 2. Replace PASTE-YOUR-AUTH-KEY-HERE with your Tailscale auth key. Never commit a real key to GitHub.
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: meals
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: "PASTE-YOUR-AUTH-KEY-HERE"   # <-- your key
+      TS_HOSTNAME: meals
+      TS_STATE_DIR: /storage/tailscale/state
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+    ports:
+      - "8095:8000"
+    configs:
+      - source: serve
+        target: /config/serve.json
+    volumes:
+      - type: bind
+        source: /mnt/tank/meal-planner   # <-- your pool
+        target: /storage
+        bind:
+          create_host_path: false
+
+  meal-planner:
+    image: ghcr.io/hsoverland/meal-planner:latest
+    restart: unless-stopped
+    network_mode: "service:tailscale"
+    depends_on:
+      - tailscale
+    environment:
+      DATA_DIR: /storage/data
+    volumes:
+      - type: bind
+        source: /mnt/tank/meal-planner   # <-- your pool
+        target: /storage
+        bind:
+          create_host_path: false
+
+configs:
+  serve:
+    content: |
+      {
+        "TCP": {"443": {"HTTPS": true}},
+        "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8000"}}}}
+      }
