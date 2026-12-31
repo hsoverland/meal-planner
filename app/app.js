@@ -722,6 +722,7 @@ function toPaper(html) {
   $('#sheet').innerHTML = html;
   document.body.classList.add('printing');
   close();
+  fitCards();
   // Some phones build the preview after print() returns, so the pages stay until the app is used again.
   const done = () => { document.body.classList.remove('printing'); $('#sheet').innerHTML = ''; removeEventListener('pointerdown', done); removeEventListener('keydown', key); };
   const key = e => { if (!e.ctrlKey && !e.metaKey) done(); };
@@ -755,11 +756,33 @@ function paperCard(r, n = 1, serve = 1, when = '') {
   return `<article><h2>${esc(r.title)}</h2><p class="f1">${esc([r.time, makes, r.cal != null ? `${r.cal} cal` : '', r.protein != null ? `${r.protein} g protein` : '', r.sodium != null ? `${r.sodium.toLocaleString()} mg sodium` : ''].filter(Boolean).join(' · '))}${r.yields > 1 || !same ? ' per portion' : ''}</p>${when ? `<p class="when">${esc(when)}</p>` : ''}
     <div class="two"><ul>${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul><div><ol>${(r.steps || []).map(l => `<li>${esc(l)}</li>`).join('')}</ol>${same ? '' : '<p class="src">Amounts in the steps are for the recipe as written.</p>'}</div></div>${(r.notes || []).map(x => `<p>${esc(x)}</p>`).join('')}${r.source ? `<p class="src">${esc(r.source.text || r.source.name || r.source.url || '')}</p>` : ''}</article>`;
 }
-const paperSimple = l => l.length ? `<article><h2>No recipe needed</h2><table><tbody>${l.map(r => `<tr><td>${esc(r.title)}</td><td>${esc(linesFor(r).lines.join(', '))}</td><td class="n">${r.cal != null ? `${r.cal} cal` : ''}</td></tr>`).join('')}</tbody></table></article>` : '';
+// Four cards to a page. Each gets the biggest type that fits its quarter, and one that's too long for that gets half a page, then a whole one.
+const CARD = [11, 7.5];   // biggest and smallest type, in points
+function fitCards() {
+  const fits = (el, look) => {
+    el.className = look;
+    for (let pt = CARD[0]; pt >= CARD[1]; pt -= .25) { el.style.fontSize = pt + 'pt'; if (el.scrollHeight <= el.clientHeight) return true; }
+    return false;
+  };
+  document.querySelectorAll('#sheet .cards4').forEach(box => {
+    const cards = [...box.children], pages = [];
+    let page = null, used = 4;
+    const add = (el, n) => { if (used % 2 && n > 1) used++; if (used + n > 4) { page = document.createElement('section'); page.className = 'pg four'; pages.push(page); used = 0; } page.append(el); used += n; };
+    box.classList.add('measuring');
+    for (const el of cards) {
+      if (fits(el, 'card4')) el.dataset.n = 1;
+      else if (fits(el, 'card4 half')) el.dataset.n = 2;
+      else { el.className = 'long'; el.style.fontSize = ''; el.dataset.n = 4; }
+    }
+    for (const el of cards) add(el, +el.dataset.n);
+    box.replaceWith(...pages);
+  });
+}
+const paperSimple = l => Array.from({ length: Math.ceil(l.length / 9) }, (_, i) => l.slice(i * 9, i * 9 + 9)).map(l => `<article><h2>No recipe needed</h2><table><tbody>${l.map(r => `<tr><td>${esc(r.title)}</td><td>${esc(linesFor(r).lines.join(', '))}</td><td class="n">${r.cal != null ? `${r.cal} cal` : ''}</td></tr>`).join('')}</tbody></table></article>`).join('');
 const hasSteps = r => r.steps?.length > 0;
-function paperBook(list, title) {
+function paperBook(list) {
   const groups = SLOTS.map(([k, l]) => [l === 'Lunch' ? 'Lunches' : l.replace(/([^s])$/, '$1s'), list.filter(r => hasSteps(r) && r.slots[0] === k)]).filter(x => x[1].length);
-  return `<section class="pg book"><h1>${esc(title)}</h1>${groups.map(([l, rs]) => `${groups.length > 1 ? `<h2 class="cat">${l}</h2>` : ''}${rs.map(r => paperCard(r)).join('')}`).join('')}${paperSimple(list.filter(r => !hasSteps(r)))}</section>`;
+  return `<div class="cards4">${groups.flatMap(([, rs]) => rs.map(r => paperCard(r))).join('')}${paperSimple(list.filter(r => !hasSteps(r)))}</div>`;
 }
 // The recipes used in these weeks. The same recipe cooked in two sizes gets a card for each.
 function paperRecipes(weeks, planned) {
@@ -779,7 +802,7 @@ function paperRecipes(weeks, planned) {
   }
   const all = [...cards.values()], full = all.filter(c => hasSteps(c.r));
   const when = l => l.length > 3 ? `Cook: ${l.length} times, starting ${l[0]}` : 'Cook: ' + l.join(', ');
-  return `<section class="pg book"><h1>Recipes, ${weeks.length > 1 ? `${nice(weeks[0])} – ${nice(addDays(weeks.at(-1), 6))}` : weekName(weeks[0])}</h1>${full.map(c => paperCard(c.r, c.n, c.serve, when(c.when))).join('')}${paperSimple([...new Set(all.filter(c => !hasSteps(c.r)).map(c => c.r))])}</section>`;
+  return `<div class="cards4">${full.map(c => paperCard(c.r, c.n, c.serve, when(c.when))).join('')}${paperSimple([...new Set(all.filter(c => !hasSteps(c.r)).map(c => c.r))])}</div>`;
 }
 function printDialog(from) {
   const group = members().length > 1, box = (n, l, on) => `<label class="check"><input type="checkbox" name="${n}"${on ? ' checked' : ''}> ${l}</label>`;
@@ -1400,7 +1423,7 @@ const act = {
   close() { queue = []; close(); }, settings: settingsDialog, fill: fillDialog, import: () => importDialog(), copy: copyList,
   print(d) { printDialog(d.v); },
   printone(d) { toPaper(`<section class="pg book">${paperCard(recipe(d.id))}</section>`); },
-  printbook() { const list = picked(); toPaper(paperBook(list, kind ? SLOTS.find(x => x[0] === kind)[1] + ' recipes' : 'Recipe book')); },
+  printbook() { const list = picked(); toPaper(paperBook(list)); },
   pick(d) { pick(+d.d, d.s); },
   put(d) {
     if (picking.swap) { setMeal(picking.swap, m => { m.r = d.id; delete m.made; delete m.fresh; }); close(); return toast('Meal swapped'); }

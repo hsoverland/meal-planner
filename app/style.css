@@ -285,6 +285,22 @@ form[data-f=print]>*+*{margin-top:14px}
   td .cell{min-height:0;padding:1px 4px;font-size:10.5pt}
   .item label{min-height:0}.item{padding:3px 0}
 }
+
+/* recipe cards, four to a page. Outside the print rules so they can be measured before printing */
+.printing #sheet:has(.measuring){display:block;position:absolute;left:-9999px;top:0;width:7.45in;visibility:hidden;font:10.5pt/1.35 Arial,Helvetica,sans-serif}
+.card4{width:3.67in;height:5in;overflow:hidden;border:1px solid #999;border-radius:6pt;padding:8pt 10pt;line-height:1.28;break-inside:avoid;color:#111}
+.card4.half{width:7.45in}
+.card4 *{margin:0}
+.card4 h2{font-size:1.35em;line-height:1.1;font-weight:700}
+.card4 .f1{font-weight:700;margin:.2em 0 .35em}.card4 .when{color:#444;margin-bottom:.35em}
+.card4 ul,.card4 ol{padding-left:1.35em}.card4 li{margin-bottom:.14em}
+.card4 ol{margin-top:.5em;padding-top:.5em;border-top:1px solid #ccc}
+.card4.half .two{display:grid;grid-template-columns:40% 1fr;gap:14pt}.card4.half ol{border:0;margin:0;padding-top:0}
+.card4 .two~p{margin-top:.35em}.card4 .src{font-size:.86em;color:#555;margin-top:.35em}
+#sheet .n{min-width:0;padding-top:5pt}
+#sheet .card4 table{min-width:0;width:100%;table-layout:auto;font-size:.94em}#sheet .card4 td{border:0;border-top:1px solid #ccc;padding:.3em .3em .3em 0;font-size:inherit;vertical-align:top;width:auto}#sheet .card4 td:last-child{text-align:right;white-space:nowrap;padding-right:0}
+.four{display:grid;grid-template-columns:3.67in 3.67in;grid-auto-rows:5in;gap:.1in;align-content:start}
+.four .half{grid-column:1/-1}.four .long{grid-column:1/-1}
 @media print{
   .printing>*:not(#sheet){display:none!important}
   .printing #sheet{display:block}
@@ -309,11 +325,13 @@ form[data-f=print]>*+*{margin-top:14px}
   .grp{margin-bottom:9pt}.grp h3{font-size:11.5pt;color:var(--green);margin:0 0 3pt;break-after:avoid}
   .tick{padding-left:16pt;margin-bottom:3.5pt;position:relative;break-inside:avoid;font-size:10pt}
   .tick:before{content:"";position:absolute;left:0;top:2pt;width:8pt;height:8pt;border:1pt solid var(--green)}
-  .book article{border:1px solid #999;border-radius:6pt;padding:9pt 12pt;margin-bottom:10pt;break-inside:avoid}
-  .book h2{font-size:13.5pt;margin:0;color:var(--green)}.book h2.cat{font-size:17pt;margin:6pt 0 7pt;break-after:avoid}
-  .book .f1{font-weight:700;margin:1pt 0 3pt}.book .when{margin-bottom:4pt;color:#444}
-  .two{display:grid;grid-template-columns:42% 1fr;gap:14pt;margin:4pt 0}
-  .two ul,.two ol{margin:0;padding-left:14pt}.two li{margin-bottom:2pt}
-  .book .src{font-size:8.5pt;color:#555;margin-top:4pt}
+  .pg.four{page:quarters}.pg.four:has(.long){display:block}
+  @page quarters{margin:.4in;size:portrait}
+  .book article,.four .long{border:1px solid #999;border-radius:6pt;padding:9pt 12pt;margin-bottom:10pt;break-inside:avoid}
+  .book h2,.long h2{font-size:13.5pt;margin:0;color:var(--green)}.book h2.cat{font-size:17pt;margin:6pt 0 7pt;break-after:avoid}
+  .book .f1,.long .f1{font-weight:700;margin:1pt 0 3pt}.book .when,.long .when{margin-bottom:4pt;color:#444}
+  .book .two,.long .two{display:grid;grid-template-columns:42% 1fr;gap:14pt;margin:4pt 0}
+  .book :is(ul,ol),.long :is(ul,ol){margin:0;padding-left:14pt}.book li,.long li{margin-bottom:2pt}
+  .book .src,.long .src{font-size:8.5pt;color:#555;margin-top:4pt}
   .book td:last-child{width:.8in}
 }

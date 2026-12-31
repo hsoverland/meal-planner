@@ -54,6 +54,8 @@ The round button with your initial opens Account. That's also where you pick lig
 
 Tap **Print** in Plan or Shop. Pick one to four weeks, then any mix of the weekly calendar, grocery list, recipes for those meals and a blank calendar. Recipe amounts can match your plan or stay as written.
 
+Recipe cards print four to a page. Type shrinks a little so long recipes fit, and one that still doesn't gets half a page or more.
+
 In **Recipes**, **Print all** makes the whole recipe book. Search or pick a meal type first to print only those. Open a recipe to print just that one.
 
 To get a PDF, choose "Save as PDF" as the printer.
