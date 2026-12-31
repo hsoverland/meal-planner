@@ -46,7 +46,7 @@ On iPhone, the home screen app asks you to sign in again the first time. That's 
 - **Plan:** all seven days. **Fill week** adds a ready-made week. On a computer you can also edit the whole week here.
 - **Shop:** the grocery list for the week. Tap **Have it** and enter how much you have, in grams, ounces, cups or packages. The app takes it off what the week needs and lists only what's missing. If the plan changes, the amounts update.
 - **Progress:** your weight trend, how the last seven days went, and calorie steps that lower your goal by themselves on the dates you pick.
-- **Recipes:** search, add and edit recipes. Tap **+** to put one on a day.
+- **Recipes:** search, add and edit recipes. Meals and snacks have their own lists. Tap **+** to put one on a day.
 
 The round button with your initial opens Account. That's also where you pick light or dark mode.
 
@@ -56,7 +56,7 @@ Tap **Print** in Plan or Shop. Pick one to four weeks, then any mix of the weekl
 
 Recipe cards print four to a page. Type shrinks a little so long recipes fit, and one that still doesn't gets half a page or more.
 
-In **Recipes**, **Print all** makes the whole recipe book. Search or pick a meal type first to print only those. Open a recipe to print just that one.
+In **Recipes**, **Print all** makes a book of all the meals. Search or pick a meal type first to print only those. Snacks and sweets are left out, here and in the weekly recipes, but you can open one and print it by itself. Open a recipe to print just that one.
 
 To get a PDF, choose "Save as PDF" as the printer.
 

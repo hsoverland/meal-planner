@@ -25,7 +25,7 @@ let seed, S = null, ME = null, gid = store.get('mp-group', ''), week = monday(),
 let tab = tabFrom(location.hash) || 'today';
 let day = null;   // the open day, 0 to 6. null follows today's date
 const openDay = () => day ?? (week === monday() ? (new Date().getDay() + 6) % 7 : 0);
-let find = '', kind = '', quick = false, draft = null, queue = [], installEvent = null, flushing = false, groupMark = null;
+let find = '', kind = '', quick = false, shelf = 'meals', draft = null, queue = [], installEvent = null, flushing = false, groupMark = null;
 let dirty = store.get('mp-dirty2', {});   // changes that haven't reached the server yet, by group
 let LOG = null, dirtyLog = store.get('mp-dirtylog', {});   // your own log: days, weight, calorie steps. The server only gives it to you
 
@@ -652,10 +652,13 @@ function listView() {
 }
 
 const minutes = r => { const h = /(\d+)\s*h/i.exec(r.time || ''), m = /(\d+)\s*m/i.exec(r.time || ''); return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0); };
+const MEALS = ['breakfast', 'lunch', 'dinner'], isMeal = r => r.slots.some(x => MEALS.includes(x));
 function recipesView() {
-  return `<div class="bar"><div class="ttl"><h2>Recipes</h2></div><div class="acts"><button class="main" data-a="import">Add recipes</button><button data-a="printbook" id="pbook">Print all</button></div></div>
-    <input id="find" type="search" placeholder="Search meals or ingredients" aria-label="Search recipes" value="${esc(find)}">
-    <div class="chips kinds" role="group" aria-label="Show">${SLOTS.map(([k, l]) => `<button data-a="kind" data-v="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}<button data-a="kind" data-v="quick" aria-pressed="${quick}">20 min or less</button></div><div id="cards" class="cards"></div>`;
+  const meals = shelf === 'meals';
+  return `<div class="bar"><div class="ttl"><h2>Recipes</h2></div><div class="acts"><button class="main" data-a="import">Add recipes</button>${meals ? '<button data-a="printbook" id="pbook">Print all</button>' : ''}</div></div>
+    <div class="seg shelf" role="group" aria-label="Kind of recipe">${[['meals', 'Meals'], ['snacks', 'Snacks and sweets']].map(([v, l]) => `<button data-a="shelf" data-v="${v}" aria-pressed="${shelf === v}">${l}</button>`).join('')}</div>
+    <input id="find" type="search" placeholder="Search by name or ingredient" aria-label="Search recipes" value="${esc(find)}">
+    <div class="chips kinds" role="group" aria-label="Show">${SLOTS.filter(([k]) => MEALS.includes(k) === meals).map(([k, l]) => `<button data-a="kind" data-v="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}${meals ? `<button data-a="kind" data-v="quick" aria-pressed="${quick}">20 min or less</button>` : ''}</div><div id="cards" class="cards"></div><div id="others"></div>`;
 }
 const facts = r => [r.time, r.cal != null ? `${r.cal} cal` : '', r.protein != null ? `${r.protein} g protein` : ''].filter(Boolean).join(', ');
 function matches(slot, text) {
@@ -664,12 +667,18 @@ function matches(slot, text) {
     && (!q || `${r.name} ${r.title} ${(r.lines || []).join(' ')} ${r.batch.map(b => it[b[0]]?.name).join(' ')}`.toLowerCase().includes(q)))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
-const picked = () => matches(kind, find).filter(r => !quick || minutes(r) <= 20);
+const picked = () => matches(kind, find).filter(r => isMeal(r) === (shelf === 'meals') && (!quick || minutes(r) <= 20));
 function recipeCards() {
   const list = picked();
-  $('#pbook').textContent = kind || quick || find.trim() ? `Print these ${list.length}` : 'Print all';
-  $('#pbook').disabled = !list.length;
-  $('#cards').innerHTML = list.map(r => `<div class="rc"><button class="rec" data-a="view" data-id="${esc(r.id)}"><span><b>${esc(r.title)}</b><small>${esc([r.time, r.yields > 1 ? `makes ${r.yields}` : ''].filter(Boolean).join(', '))}</small></span>${r.cal != null ? `<i>${r.cal} cal${r.protein != null ? `<small>${r.protein} g protein</small>` : ''}</i>` : ''}</button><button class="add" data-a="addto" data-id="${esc(r.id)}" aria-label="Add ${esc(r.name)} to the plan">+</button></div>`).join('') || `<p class="empty">No recipes match.</p>`;
+  if ($('#pbook')) {
+    $('#pbook').textContent = kind || quick || find.trim() ? `Print these ${list.length}` : 'Print all';
+    $('#pbook').disabled = !list.length;
+  }
+  const card = r => `<div class="rc"><button class="rec" data-a="view" data-id="${esc(r.id)}"><span><b>${esc(r.title)}</b><small>${esc([r.time, r.yields > 1 ? `makes ${r.yields}` : ''].filter(Boolean).join(', '))}</small></span>${r.cal != null ? `<i>${r.cal} cal${r.protein != null ? `<small>${r.protein} g protein</small>` : ''}</i>` : ''}</button><button class="add" data-a="addto" data-id="${esc(r.id)}" aria-label="Add ${esc(r.name)} to the plan">+</button></div>`;
+  // A search also looks on the other shelf, so nothing seems to be missing.
+  const rest = find.trim() ? matches('', find).filter(r => isMeal(r) !== (shelf === 'meals')) : [];
+  $('#cards').innerHTML = list.map(card).join('') || (rest.length ? '' : '<p class="empty">No recipes match.</p>');
+  $('#others').innerHTML = rest.length ? `<h3>${shelf === 'meals' ? 'Snacks and sweets' : 'Meals'}</h3><div class="cards">${rest.map(card).join('')}</div>` : '';
 }
 
 /* ---------- dialogs ---------- */
@@ -791,7 +800,7 @@ function paperRecipes(weeks, planned) {
     const w = plan(k), use = usage(w);
     for (const m of w.meals) {
       const r = recipe(m.r);
-      if (!r) continue;
+      if (!r || !isMeal(r)) continue;   // snacks and sweets aren't worth the paper
       const u = use[m.r], n = u.cook[m.id], cooked = n ? portions(m) + (r.yields > 1 ? u.covers[m.id].reduce((t, x) => t + portions(x), 0) : 0) : 0;
       const serve = r.yields > 1 ? cooked : n;
       const id = m.r + (planned && n ? `|${n.toFixed(2)}|${serve.toFixed(2)}` : '|');
@@ -800,6 +809,7 @@ function paperRecipes(weeks, planned) {
       cards.get(id).when.push(dateOf(k, m) + (n ? '' : ' (already cooked)'));
     }
   }
+  if (!cards.size) return '';
   const all = [...cards.values()], full = all.filter(c => hasSteps(c.r));
   const when = l => l.length > 3 ? `Cook: ${l.length} times, starting ${l[0]}` : 'Cook: ' + l.join(', ');
   return `<div class="cards4">${full.map(c => paperCard(c.r, c.n, c.serve, when(c.when))).join('')}${paperSimple([...new Set(all.filter(c => !hasSteps(c.r)).map(c => c.r))])}</div>`;
@@ -807,7 +817,7 @@ function paperRecipes(weeks, planned) {
 function printDialog(from) {
   const group = members().length > 1, box = (n, l, on) => `<label class="check"><input type="checkbox" name="${n}"${on ? ' checked' : ''}> ${l}</label>`;
   open('Print', `<form data-f="print"><label class="f">Weeks<select name="weeks">${[1, 2, 3, 4].map(n => `<option value="${n}">${n === 1 ? weekName(week) : `${n} weeks, ${nice(week)} – ${nice(addDays(week, 7 * n - 1))}`}</option>`).join('')}</select></label>
-    <div>${box('cal', 'Weekly calendar', from !== 'list')}${box('list', 'Grocery list', true)}${box('rec', 'Recipes for these meals', from !== 'list')}${box('blank', 'Blank calendar to fill in by hand', false)}</div>
+    <div>${box('cal', 'Weekly calendar', from !== 'list')}${box('list', 'Grocery list', true)}${box('rec', 'Recipes for meals, without snacks and sweets', from !== 'list')}${box('blank', 'Blank calendar to fill in by hand', false)}</div>
     <label class="f">Recipe amounts<select name="amounts"><option value="plan">${group ? 'What we’ll cook, with everyone’s portions' : 'What I’ll cook in this plan'}</option><option value="base">As written in the recipe</option></select></label>
     <button class="main">Print or save as PDF</button><p class="hint">To save a PDF, choose it as the printer.</p></form>`);
 }
@@ -1309,6 +1319,7 @@ function saveRecipe(form) {
   }
   const id = draft.id || newId('r-'), title = f.get('title').trim();
   const name = draft.id && draft.title === title && draft.name ? draft.name : title;
+  shelf = slots.some(x => MEALS.includes(x)) ? 'meals' : 'snacks'; kind = '';   // show the shelf it's now on
   change1(['recipes', id], { id, title, name, slots, time: f.get('time').trim(), yields: Math.max(1, Math.round(num(f.get('yields')) || 1)), ...Object.fromEntries(NUTS.map(([k]) => [k, num(f.get(k))])), batch, per, lines: lines('lines'), steps: lines('steps'), notes: draft.notes || [], ...(draft.source ? { source: draft.source } : {}) });
   render();
   toast('Recipe saved');
@@ -1382,6 +1393,7 @@ async function account(fn) {
   try { await fn(); } catch (e) { if (e.code === 401) signedOut(); else toast(e.message); }
 }
 const act = {
+  shelf(d) { shelf = d.v; kind = ''; quick = false; render(); },
   // ----- what you ate, all private -----
   ate(d) {
     const m = plan().meals.find(x => x.id === d.id), date = addDays(week, m.d), had = dayLog(date)[logKey(m)], from = $('#dlg').open;

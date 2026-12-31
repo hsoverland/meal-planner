@@ -165,6 +165,7 @@ details{margin-top:8px}
 summary{cursor:pointer;padding:11px 0;font-weight:600}
 /* recipes */
 #find{max-width:640px;margin-bottom:12px}
+.shelf{margin-bottom:12px}#others h3{font-size:19px;margin:22px 0 4px}
 .main .cards,.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 28px}
 .rc{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}
 .rec{flex:1;min-width:0;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;background:none;border-radius:0;padding:9px 0;min-height:64px;font-weight:400}
