@@ -42,16 +42,17 @@ On iPhone, the home screen app asks you to sign in again the first time. That's 
 
 ## Finding your way around
 
-- **Today:** one day at a time, dinner first. Tap another date to see that day. On a computer, the grocery list sits beside it.
-- **Week:** all seven days. **Fill week** adds a ready-made week. On a computer you can also edit the whole week here.
+- **Today:** the bars show each day's protein, carbs and fat against your calorie goal. Tick meals off as you eat them, or add something that wasn't planned. **Start cooking** shows a recipe one step at a time, with timers. Keep the app open to hear them. On a computer, the grocery list sits beside it.
+- **Plan:** all seven days. **Fill week** adds a ready-made week. On a computer you can also edit the whole week here.
 - **Shop:** the grocery list for the week. Tap **Have it** and enter how much you have, in grams, ounces, cups or packages. The app takes it off what the week needs and lists only what's missing. If the plan changes, the amounts update.
-- **Recipes:** search, add and edit recipes.
+- **Progress:** your weight trend, how the last seven days went, and calorie steps that lower your goal by themselves on the dates you pick.
+- **Recipes:** search, add and edit recipes. Tap **+** to put one on a day.
 
-The round button with your initial opens Account.
+The round button with your initial opens Account. That's also where you pick light or dark mode.
 
 ## Printing
 
-Tap **Print** in Week or Shop. Pick one to four weeks, then any mix of the weekly calendar, grocery list, recipes for those meals and a blank calendar. Recipe amounts can match your plan or stay as written.
+Tap **Print** in Plan or Shop. Pick one to four weeks, then any mix of the weekly calendar, grocery list, recipes for those meals and a blank calendar. Recipe amounts can match your plan or stay as written.
 
 In **Recipes**, **Print all** makes the whole recipe book. Search or pick a meal type first to print only those. Open a recipe to print just that one.
 
@@ -70,11 +71,11 @@ If the app has an amount wrong, tap **Edit** and type the real one.
 
 ## Sharing with someone
 
-1. In the app, tap the group name in the top right, then **Invite someone**. Create the link from an address they can open too, because the link uses whatever address you have open.
+1. In the app, open Account from the Today tab, tap your group's name, then **Invite someone**. Create the link from an address they can open too, because the link uses whatever address you have open.
 2. At home, they only need your Wi-Fi. To use it elsewhere, they need the Tailscale app and access to your server. Sharing the server in Tailscale can also expose its other apps and the TrueNAS page, so use Tailscale's access controls to allow them only port 8443.
 3. They open your invite link and create their own user name and password.
 
-Everyone in a group shares the calendar, recipes and grocery list. Tap a meal to choose who's eating, change someone's portion, or add guests. You can belong to more than one group, for example one shared and one just for you.
+Everyone in a group shares the calendar, recipes and grocery list. What you tick off as eaten, foods you type in, your weight and your goals are private: the app never shows them to anyone else, not even the admin. They are kept unencrypted on the server, so whoever manages it could open the files. Tap a meal to choose who's eating, change someone's portion, or add guests. You can belong to more than one group, for example one shared and one just for you.
 
 **Portion sizes:** a portion of 1 is the recipe as written. Each person sets a usual size under Account, and **Match portion to calories** works it out from their daily calories. Groceries add up everyone's portions. For a shared pot, type in the cooked weight and the app shows how many grams each person gets.
 
@@ -98,7 +99,7 @@ A `.json` file can hold many recipes, and they're added straight away. Amounts i
     "slots": ["lunch", "dinner"],
     "time": "20 min",
     "yields": 2,
-    "cal": 500, "protein": 33, "sodium": 400,
+    "cal": 500, "protein": 33, "carbs": 55, "fat": 14, "fiber": 9, "sodium": 400,
     "batch": [["tempeh", 227], ["soy", 0]],
     "per": [["dryrice", 29]],
     "lines": ["8 oz (227 g) tempeh", "2 tbsp soy sauce", "½ cup (80 g) cooked rice"],

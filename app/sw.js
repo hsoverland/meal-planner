@@ -1,6 +1,6 @@
 // Network first, with a saved copy for when the server can't be reached.
-const CACHE = 'meals-v3';
-const SHELL = ['/', '/app.js', '/style.css', '/seed.json', '/manifest.webmanifest', '/icon-192.png'];
+const CACHE = 'meals-v4';
+const SHELL = ['/', '/app.js', '/style.css', '/theme.js', '/gabarito.woff2', '/seed.json', '/manifest.webmanifest', '/icon-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

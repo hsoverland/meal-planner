@@ -41,10 +41,12 @@ RELEASE = json.loads((APP / "version.json").read_text("utf-8"))
 VERSION = RELEASE["version"]
 SESSION_DAYS, INVITE_DAYS = 180, 7
 KEY = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+DATE = re.compile(r"^\d{4}-\d\d-\d\d$")
 USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,30}$")
 LOCK = threading.RLock()
 GROUP_EMPTY = {"rev": 0, "weeks": {}, "recipes": {}, "items": {}, "pantry": {}}
 AUTH_EMPTY = {"users": {}, "sessions": {}, "groups": {}, "invites": {}}
+LOG_EMPTY = {"rev": 0, "days": {}, "weight": {}, "steps": {}, "prefs": {}}
 PUSH_EMPTY = {"key": "", "subs": {}, "ran": "", "told": "", "latest": None}
 FAILS = {}   # sign-in failures by user name: [count, time of last]
 
@@ -84,6 +86,7 @@ def save(name, data):
 auth = lambda: read("auth.json", AUTH_EMPTY)
 save_auth = lambda a: save("auth.json", a)
 group_file = lambda gid: f"group-{gid}.json"
+log_file = lambda uid: f"log-{uid}.json"   # what one person ate and weighed. Only ever sent to that person
 
 
 # ---------- update notices ----------
@@ -313,6 +316,32 @@ def apply_changes(g, changes):
             box[path[-1]] = value
 
 
+def apply_log(g, changes):
+    """The same idea for someone's private log: days/<date>/<entry>, weight/<date>, steps/<date>, prefs/<name>."""
+    if not isinstance(changes, list) or len(changes) > 5000:
+        raise Problem(400, "bad request")
+    for c in changes:
+        if not (isinstance(c, list) and len(c) == 2 and isinstance(c[0], list)
+                and all(isinstance(p, str) and KEY.match(p) for p in c[0])):
+            raise Problem(400, "bad request")
+        path, value = c
+        dated = len(path) > 1 and DATE.match(path[1])
+        if len(path) == 3 and path[0] == "days" and dated and (value is None or isinstance(value, dict) and len(json.dumps(value)) < 2000):
+            box = g["days"].setdefault(path[1], {})
+        elif len(path) == 2 and path[0] in ("weight", "steps") and dated and (value is None or number(value, 1, 20000)):
+            box = g[path[0]]
+        elif len(path) == 2 and path[0] == "prefs" and (value is None or isinstance(value, (str, int, float)) and len(str(value)) < 100):
+            box = g["prefs"]
+        else:
+            raise Problem(400, "bad request")
+        if value is None:
+            box.pop(path[-1], None)
+            if len(path) == 3 and not box:
+                del g["days"][path[1]]
+        else:
+            box[path[-1]] = value
+
+
 class RecipeData(HTMLParser):
     """Collects the structured recipe data (JSON-LD) that most recipe sites embed for search engines."""
 
@@ -435,6 +464,8 @@ class Handler(BaseHTTPRequestHandler):
     # ----- requests -----
     FILES = {"/": ("index.html", "text/html; charset=utf-8"),
              "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+             "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
+             "/gabarito.woff2": ("gabarito.woff2", "font/woff2"),
              "/style.css": ("style.css", "text/css; charset=utf-8"),
              "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
              "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -569,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
             if "name" in body:
                 u["name"] = text(body["name"], "name", 30)
             if isinstance(body.get("targets"), dict):
-                u["targets"] = {k: int(body["targets"][k]) for k in ("cal", "protein", "sodium")
+                u["targets"] = {k: int(body["targets"][k]) for k in ("cal", "protein", "carbs", "fat", "fiber", "sodium")
                                 if isinstance(body["targets"].get(k), (int, float)) and 0 < body["targets"][k] < 100000}
             if number(body.get("size"), 0.1, 5):
                 u["size"] = round(body["size"], 2)
@@ -654,6 +685,8 @@ class Handler(BaseHTTPRequestHandler):
             del a["users"][target]
             a["sessions"] = {k: s for k, s in a["sessions"].items() if s["uid"] != target}
             save_auth(a)
+            for old in [DATA / log_file(target), *(DATA / "backups").glob(f"log-{target}-????-??-??.json")]:
+                old.unlink(missing_ok=True)
             self.send(200, profile(a, uid))
 
     def state(self, _, gid):
@@ -665,8 +698,23 @@ class Handler(BaseHTTPRequestHandler):
     def rev(self, _, gid):
         with LOCK:
             a = auth()
-            self.member(a, gid)
-            self.send(200, {"rev": read(group_file(gid), GROUP_EMPTY)["rev"], "group": group_mark(a, gid), "app": VERSION})
+            uid = self.member(a, gid)
+            self.send(200, {"rev": read(group_file(gid), GROUP_EMPTY)["rev"], "group": group_mark(a, gid),
+                            "log": read(log_file(uid), LOG_EMPTY)["rev"], "app": VERSION})
+
+    # ----- the private log. There is no way to ask for anyone else's -----
+    def log(self, _):
+        with LOCK:
+            self.send(200, read(log_file(self.who(auth())), LOG_EMPTY))
+
+    def log_change(self, body):
+        with LOCK:
+            name = log_file(self.who(auth()))
+            g = read(name, LOG_EMPTY)
+            apply_log(g, body.get("changes"))
+            g["rev"] += 1
+            save(name, g)
+            self.send(200, {"rev": g["rev"]})
 
     # ----- notifications -----
     def version(self, _):
@@ -757,6 +805,7 @@ ROUTES = [("GET", "/api/me", Handler.me), ("PUT", "/api/me", Handler.edit_me),
           ("PUT", f"/api/users/{ID}", Handler.admin_reset), ("DELETE", f"/api/users/{ID}", Handler.admin_delete),
           ("GET", f"/api/g/{ID}/state", Handler.state), ("GET", f"/api/g/{ID}/rev", Handler.rev),
           ("PATCH", f"/api/g/{ID}", Handler.change),
+          ("GET", "/api/log", Handler.log), ("PATCH", "/api/log", Handler.log_change),
           ("GET", "/api/version", Handler.version), ("GET", "/api/push", Handler.push_key),
           ("POST", "/api/push", Handler.push_on), ("DELETE", "/api/push", Handler.push_off),
           ("POST", "/api/push/test", Handler.push_test)]
