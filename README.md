@@ -79,7 +79,7 @@ If the app has an amount wrong, tap **Edit** and type the real one.
 
 Everyone in a group shares the calendar, recipes and grocery list. What you tick off as eaten, foods you type in, your weight and your goals are private: the app never shows them to anyone else, not even the admin. They are kept unencrypted on the server, so whoever manages it could open the files. Tap a meal to choose who's eating, change someone's portion, or add guests. You can belong to more than one group, for example one shared and one just for you.
 
-**Portion sizes:** a portion of 1 is the recipe as written. Each person sets a usual size under Account, and **Match portion to calories** works it out from their daily calories. Groceries add up everyone's portions. For a shared pot, type in the cooked weight and the app shows how many grams each person gets.
+**Portion sizes:** a portion of 1 is the recipe as written. Each person sets a usual size under Account, and **Match portion to calories** works it out from their daily calories. Groceries add up everyone's portions. For anything cooked in one pot or pan, open the meal, type in the full weight and the empty dish's weight, and the app shows how many grams a portion is.
 
 Recipes that make several servings are cooked in full batches, with half batches added when needed. The app plans leftovers for up to four days.
 

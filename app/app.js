@@ -25,7 +25,7 @@ let seed, S = null, ME = null, gid = store.get('mp-group', ''), week = monday(),
 let tab = tabFrom(location.hash) || 'today';
 let day = null;   // the open day, 0 to 6. null follows today's date
 const openDay = () => day ?? (week === monday() ? (new Date().getDay() + 6) % 7 : 0);
-let find = '', kind = '', quick = false, shelf = 'meals', draft = null, queue = [], installEvent = null, flushing = false, groupMark = null;
+let find = '', kind = '', quick = false, big = false, shelf = 'meals', draft = null, queue = [], installEvent = null, flushing = false, groupMark = null;
 let dirty = store.get('mp-dirty2', {});   // changes that haven't reached the server yet, by group
 let LOG = null, dirtyLog = store.get('mp-dirtylog', {});   // your own log: days, weight, calorie steps. The server only gives it to you
 
@@ -479,7 +479,7 @@ function ricePot(key) {
   const w = plan(key), use = usage(w), eat = [];
   const dry = l => (l || []).filter(b => b[0] === 'dryrice').reduce((t, b) => t + b[1], 0);
   for (const m of w.meals) {
-    const r = recipe(m.r), g = r ? dry(r.per) * portions(m) + dry(r.batch) * (use[m.r].cook[m.id] || 0) : 0;
+    const r = recipe(m.r), g = r && !r.ovenrice ? dry(r.per) * portions(m) + dry(r.batch) * (use[m.r].cook[m.id] || 0) : 0;
     if (g) eat.push({ m, g });
   }
   if (!eat.length) return null;
@@ -658,7 +658,7 @@ function recipesView() {
   return `<div class="bar"><div class="ttl"><h2>Recipes</h2></div><div class="acts"><button class="main" data-a="import">Add recipes</button>${meals ? '<button data-a="printbook" id="pbook">Print all</button>' : ''}</div></div>
     <div class="seg shelf" role="group" aria-label="Kind of recipe">${[['meals', 'Meals'], ['snacks', 'Snacks and sweets']].map(([v, l]) => `<button data-a="shelf" data-v="${v}" aria-pressed="${shelf === v}">${l}</button>`).join('')}</div>
     <input id="find" type="search" placeholder="Search by name or ingredient" aria-label="Search recipes" value="${esc(find)}">
-    <div class="chips kinds" role="group" aria-label="Show">${SLOTS.filter(([k]) => MEALS.includes(k) === meals).map(([k, l]) => `<button data-a="kind" data-v="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}${meals ? `<button data-a="kind" data-v="quick" aria-pressed="${quick}">20 min or less</button>` : ''}</div><div id="cards" class="cards"></div><div id="others"></div>`;
+    <div class="chips kinds" role="group" aria-label="Show">${SLOTS.filter(([k]) => MEALS.includes(k) === meals).map(([k, l]) => `<button data-a="kind" data-v="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}${meals ? `<button data-a="kind" data-v="quick" aria-pressed="${quick}">20 min or less</button><button data-a="kind" data-v="big" aria-pressed="${big}">Big batch</button>` : ''}</div><div id="cards" class="cards"></div><div id="others"></div>`;
 }
 const facts = r => [r.time, r.cal != null ? `${r.cal} cal` : '', r.protein != null ? `${r.protein} g protein` : ''].filter(Boolean).join(', ');
 function matches(slot, text) {
@@ -667,11 +667,11 @@ function matches(slot, text) {
     && (!q || `${r.name} ${r.title} ${(r.lines || []).join(' ')} ${r.batch.map(b => it[b[0]]?.name).join(' ')}`.toLowerCase().includes(q)))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
-const picked = () => matches(kind, find).filter(r => isMeal(r) === (shelf === 'meals') && (!quick || minutes(r) <= 20));
+const picked = () => matches(kind, find).filter(r => isMeal(r) === (shelf === 'meals') && (!quick || minutes(r) <= 20) && (!big || r.yields >= 4));   // four portions or more is a big batch
 function recipeCards() {
   const list = picked();
   if ($('#pbook')) {
-    $('#pbook').textContent = kind || quick || find.trim() ? `Print these ${list.length}` : 'Print all';
+    $('#pbook').textContent = kind || quick || big || find.trim() ? `Print these ${list.length}` : 'Print all';
     $('#pbook').disabled = !list.length;
   }
   const card = r => `<div class="rc"><button class="rec" data-a="view" data-id="${esc(r.id)}"><span><b>${esc(r.title)}</b><small>${esc([r.time, r.yields > 1 ? `makes ${r.yields}` : ''].filter(Boolean).join(', '))}</small></span>${r.cal != null ? `<i>${r.cal} cal${r.protein != null ? `<small>${r.protein} g protein</small>` : ''}</i>` : ''}</button><button class="add" data-a="addto" data-id="${esc(r.id)}" aria-label="Add ${esc(r.name)} to the plan">+</button></div>`;
@@ -863,13 +863,13 @@ function viewMeal(id) {
   const factor = y === 1 ? (one ? sizeOf(m, one) : p) : cook || 0;
   const heading = m.made || !cook ? 'Ingredients (recipe as written)' : one ? `Ingredients for ${one.id === ME.user.id ? 'me' : one.name}` : y === 1 ? (p === 1 ? 'Ingredients' : `Ingredients for ${mix(p)} portions`) : cook === 1 ? 'Ingredients for one batch' : `Ingredients for ${mix(cook)} batches`;
   const shares = who.map(x => ({ x, part: sizeOf(m, x) / (y === 1 ? p : (cook || 1) * y) })), rest = 1 - shares.reduce((t, s) => t + s.part, 0);
-  const canSplit = cook && (who.length > 1 || y > 1) && r.slots.some(s => s === 'dinner' || s === 'lunch');
+  const canSplit = cook && (who.length > 1 || y > 1) && isMeal(r);
   const me = who.find(x => x.id === ME.user.id), date = addDays(week, m.d), log = dayLog(date)[logKey(m)], notes = mealNote(m, usage(w), true).slice(2).filter(Boolean);
   open(r.name, `<p>${esc([`${LONG[m.d]} ${slotName(m.s).toLowerCase()}`, r.time].filter(Boolean).join(', '))}</p>${tiles(log || worth(m, me || { id: '', size: 1 }))}
     <div class="acts">${r.steps?.length && cook ? `<button class="main" data-a="cook" data-id="${esc(id)}">Start cooking</button>` : ''}${me && date <= iso(new Date()) ? `<button data-a="ate" data-id="${esc(id)}">${log ? 'I didn’t eat this' : 'I ate this'}</button>` : ''}<button data-a="swap" data-id="${esc(id)}">Swap meal</button></div>${notes.length ? `<p class="note">${esc(notes.join('. '))}</p>` : ''}
     ${group ? '<h3>Portions</h3>' : ''}${rows}<div class="eater"><span>Guests</span><input type="number" step="0.5" min="0" max="20" inputmode="decimal" data-a="plus" data-id="${esc(id)}" value="${m.plus || 0}" aria-label="Guest portions"><small>extra portions</small></div>`
     + (y > 1 ? `<label class="check"><input type="checkbox" data-a="made" data-id="${esc(id)}"${m.made ? ' checked' : ''}> Already made (freezer or an earlier week)</label>` : '')
-    + (canSplit ? `<h3>Split it with your scale</h3><p>Weigh the cooked food without the pot${r.per?.length ? ', before adding anything it’s served with' : ''}.</p><label class="f">Cooked weight in grams<input id="pot" inputmode="numeric" placeholder="1200"></label><ul id="split" data-s="${esc(JSON.stringify([...shares.map(s => [s.x.id === ME.user.id ? 'Me' : s.x.name, s.part]), ...(rest > .03 ? [[y > 1 && !m.plus ? 'Save for later' : m.plus && y === 1 ? 'Guests' : 'Everything else', rest]] : [])]))}"></ul>` : '')
+    + (canSplit ? `<h3>Split it with your scale</h3><p>Weigh the whole dish once it’s cooked${r.per?.length ? ', before adding anything it’s served with' : ''}. Weigh the dish empty too, before you start, so its weight can come off.</p><div class="grid"><label class="f">Full dish in grams<input id="pot" inputmode="numeric" placeholder="3200"></label><label class="f">Empty dish in grams<input id="tare" inputmode="numeric" placeholder="0" value="${store.get('mp-tare', '') || ''}"></label></div><ul id="split" data-s="${esc(JSON.stringify([...(y > 1 ? [['Each portion', 1 / (cook * y)]] : []), ...shares.map(s => [s.x.id === ME.user.id ? 'Me' : s.x.name, s.part]), ...(rest > .03 ? [[y > 1 && !m.plus ? 'Save for later' : m.plus && y === 1 ? 'Guests' : 'Everything else', rest]] : [])]))}"></ul>` : '')
     + (u.tag[id] === 'Leftovers' ? `<p class="note">This uses leftovers from an earlier meal, so there’s nothing to cook.</p>` : u.tag[id] === 'From the freezer' ? '<p class="note">This uses portions you froze. Move them to the fridge the day before.</p>' : '')
     + (m.fresh || ['Leftovers', 'From the freezer'].includes(u.tag[id]) ? `<label class="check"><input type="checkbox" data-a="fresh" data-id="${esc(id)}"${m.fresh ? ' checked' : ''}> I don’t have these leftovers, cook it fresh</label>` : '')
     + (y === 1 && who.length > 1 ? `<div class="chips" role="group" aria-label="Show amounts for">${[['all', 'Everyone'], ...who.map(x => [x.id, x.id === ME.user.id ? 'Me' : x.name])].map(([v, l]) => `<button data-a="amounts" data-id="${esc(id)}" data-v="${esc(v)}" aria-pressed="${v === (one ? one.id : 'all')}">${esc(l)}</button>`).join('')}</div>` : '')
@@ -880,7 +880,7 @@ function viewMeal(id) {
 function drawSplit() {
   const el = $('#split');
   if (!el) return;
-  const g = num($('#pot').value);
+  const full = num($('#pot').value), tare = num($('#tare').value) || 0, g = full > tare ? full - tare : 0;
   el.innerHTML = JSON.parse(el.dataset.s).map(([n, part]) => `<li>${esc(n)}: <b>${g ? Math.round(g * part).toLocaleString() + ' g' : Math.round(part * 100) + '%'}</b></li>`).join('');
 }
 function fillDialog() {
@@ -1393,7 +1393,7 @@ async function account(fn) {
   try { await fn(); } catch (e) { if (e.code === 401) signedOut(); else toast(e.message); }
 }
 const act = {
-  shelf(d) { shelf = d.v; kind = ''; quick = false; render(); },
+  shelf(d) { shelf = d.v; kind = ''; quick = big = false; render(); },
   // ----- what you ate, all private -----
   ate(d) {
     const m = plan().meals.find(x => x.id === d.id), date = addDays(week, m.d), had = dayLog(date)[logKey(m)], from = $('#dlg').open;
@@ -1422,7 +1422,7 @@ const act = {
   pause(d) { const t = timers[d.v]; if (t.paused != null) { t.end = Date.now() + t.paused * 1000; delete t.paused; } else t.paused = leftOn(t); drawTimers(); },
   stoptimer(d) { timers.splice(d.v, 1); drawTimers(); },
   // ----- recipes and looks -----
-  kind(d) { if (d.v === 'quick') quick = !quick; else kind = kind === d.v ? '' : d.v; const top = $('.chips.kinds').scrollLeft; render(); $('.chips.kinds').scrollLeft = top; },
+  kind(d) { if (d.v === 'quick') quick = !quick; else if (d.v === 'big') big = !big; else kind = kind === d.v ? '' : d.v; const top = $('.chips.kinds').scrollLeft; render(); $('.chips.kinds').scrollLeft = top; },
   addto(d) { addTo(d.id); },
   putday(d) { const ids = chosen(); if (!ids.length) return toast('Pick at least one person'); const k = addDays(monday(), +d.v - +d.v % 7), i = +d.v % 7; change([ref('meals', newId('m'), k), { d: i, s: $('#addslot').value, r: d.id, o: Date.now(), ...(whoList(ids) ? { who: ids } : {}) }]); render(); close(); toast(`Added to ${LONG[i]}`); },
   swap(d) { const m = plan().meals.find(x => x.id === d.id); pick(m.d, m.s, d.id); },
@@ -1548,7 +1548,8 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'find') { find = e.target.value; recipeCards(); }
   if (e.target.id === 'pickq') pickList();
-  if (e.target.id === 'pot') drawSplit();
+  if (e.target.id === 'tare') store.set('mp-tare', num(e.target.value) || 0);   // the same dish is usually used again
+  if (e.target.id === 'pot' || e.target.id === 'tare') drawSplit();
   if (e.target.closest('form[data-f=have]')) drawLeft();
   if (e.target.closest('form[data-f=food]')) drawEffect();
   if (e.target.id === 'foodq') { foodQ = e.target.value; foodList(); }

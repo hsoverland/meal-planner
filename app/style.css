@@ -255,7 +255,7 @@ form[data-f=print]>*+*{margin-top:14px}
   nav .pill:after{content:"";display:block;width:60px;height:36px;margin:auto;border-radius:18px;background:var(--sel)}
   main,.out main{margin:0;padding:env(safe-area-inset-top) 16px 24px}
   .bar{padding:20px 0 12px}
-  .bar .ttl{flex:1 1 0;min-width:0}
+  .bar .ttl{flex:1 1 0;min-width:min-content}
   .home{display:block;min-height:0;margin:0}
   .dayv{padding:20px 0 0;max-width:none}
   .dayv .top{min-height:46px;padding-right:62px}
