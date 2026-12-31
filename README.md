@@ -60,6 +60,10 @@ In **Recipes**, **Print all** makes a book of all the meals. Search or pick a me
 
 To get a PDF, choose "Save as PDF" as the printer.
 
+## Ordering every two weeks
+
+In **Shop**, tap **Every week** and pick **Every 2 weeks** and the Monday the first order is for. Plan and Shop then show two weeks together, one list covers both, and **Fill 2 weeks** plans them in one go. Fresh food for the second week gets a tip, such as freezing the buns or buying the broccoli frozen. The setting is shared by everyone in the group.
+
 ## Leftovers
 
 Tick things off as you shop, or tap **Got it all** at the end. The app remembers how much you bought and takes what's left off the next week's list.

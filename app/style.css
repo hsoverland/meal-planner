@@ -131,6 +131,9 @@ pre{background:var(--bg);border-radius:14px;padding:12px;white-space:pre-wrap;ov
 .side .done span,.item.done label span{text-decoration:line-through;color:var(--mute)}
 /* plan */
 .wlist{display:none}
+.wkh{margin:18px 0 8px}.wkh h3{font-size:19px}
+.keep{color:var(--ink)!important;margin-top:3px;font-weight:500}
+.item.done label .keep{text-decoration:none}.item.done label span{text-decoration:none}.item.done label span{color:var(--mute)}
 .wtable{overflow-x:auto;background:var(--card);border-radius:22px;padding:6px 14px 10px;margin-top:4px}
 table{border-collapse:collapse;width:100%;min-width:900px}
 th{text-align:left}
@@ -212,7 +215,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .check{display:flex;gap:12px;align-items:center;min-height:44px}
 .f{display:block;font-size:15px;color:var(--mute)}
 .f input,.f select,.f textarea{margin-top:5px;color:var(--ink);font-size:17px}
-form[data-f=have]>*+*,form[data-f=weigh]>*+*,form[data-f=goal]>*+*,form[data-f=steps]>*+*{margin-top:14px}
+form[data-f=have]>*+*,form[data-f=weigh]>*+*,form[data-f=goal]>*+*,form[data-f=steps]>*+*,form[data-f=trip]>*+*{margin-top:14px}
 .amt{display:grid;grid-template-columns:1fr 1.4fr;gap:10px}
 .left{font-weight:600;min-height:2.9em}
 #effect{font-weight:500;color:var(--mute);margin:10px 0;min-height:0}#effect:empty{display:none}

@@ -62,7 +62,7 @@ function putLog(path, value) {
 }
 async function loadGroup() {
   S = await api('GET', `/api/g/${gid}/state`);
-  groupMark = S.group; delete S.group;
+  groupMark = S.group; delete S.group; S.prefs ||= {};
   Object.values(dirty[gid] || {}).forEach(([p, v]) => put(p, v));
   // Keep a copy for offline use, including on the very first visit.
   if (window.caches) try { const c = await caches.open('meals-v4'); await c.addAll(['/api/me', '/api/log', `/api/g/${gid}/state`]); } catch { /* not vital */ }
@@ -217,6 +217,13 @@ function recipes() {
 // Meals already on a calendar keep working even if their recipe was removed from the list.
 const recipe = id => recipes()[id] || seed.recipes.find(r => r.id === id) || null;
 const ref = (part, id, key = week) => ['weeks', key, part, id];
+// A grocery order covers one week, or several from a chosen Monday on. The list lives with the first week of the order.
+const tripLength = key => { const t = S.prefs?.trip; return t && key >= t.from ? t.weeks : 1; };
+const tripStart = (key = week) => { const n = tripLength(key); return n < 2 ? key : addDays(key, -7 * (weeksApart(S.prefs.trip.from, key) % n)); };
+const tripWeeks = (key = week) => { const a = tripStart(key); return Array.from({ length: tripLength(key) }, (_, i) => addDays(a, 7 * i)); };
+const shopPlan = (key = week) => plan(tripStart(key));
+const shopRef = (part, id) => ref(part, id, tripStart());
+const span2 = key => { const l = tripWeeks(key); return `${nice(l[0])} – ${nice(addDays(l.at(-1), 6))}`; };
 function plan(key = week) {
   const w = S.weeks[key] || {};
   const meals = Object.entries(w.meals || {}).map(([id, m]) => ({ ...m, id })).filter(m => m.d >= 0 && m.d < 7 && SLOTS.some(s => s[0] === m.s));
@@ -245,7 +252,7 @@ const mix = n => { const w = Math.floor(n + .02), f = n - w, hit = [[.25, '¼'],
 // Weeks a leftover is counted for: once opened, and unopened. These are rough, so short-lived things also get a reminder to check them.
 const LIFE = { Produce: [1, 1], 'Dairy, eggs and tofu': [1, 3], Bakery: [1, 1] };
 const LIVES = Object.fromEntries([
-  [[3, 3], 'egg onion garlic ginger lemon lime apple orange carrot babycar tortilla corntort muffin'], [[2, 2], 'celery'], [[2, 6], 'cheddar string creamch mozz'],
+  [[3, 3], 'egg onion garlic ginger lemon lime apple orange carrot babycar sweetpot tortilla corntort muffin'], [[2, 2], 'celery'], [[2, 6], 'cheddar string creamch mozz'],
   [[1, 4], 'tofu baked almondmilk feta'], [[1, 99], 'bbeans chickpeas tomatoes puree tomsauce marinara salsa lsoup broth pineapple'], [[4, 99], 'pickles chipotle']
 ].flatMap(([v, ks]) => ks.split(' ').map(k => [k, v])));
 const life = (k, it) => LIVES[k] || LIFE[it.aisle] || [99, 99];
@@ -260,19 +267,29 @@ function stillGood(k, it, lots, key) {
   }).filter(l => l.q > (l.u === 'ct' ? .45 : Math.max(5, l.u === it.unit ? (it.pack || 0) * .05 : 0)));
 }
 function take(lots, n, u) { let first = null; for (const l of lots) { if (l.u !== u || l.q <= 0) continue; const t = Math.min(l.q, n); if (t > .001) first ||= l; l.q -= t; n -= t; } return first; }
-// Everything on hand when a week starts, worked out from the twelve weeks before it.
+// Cooked portions left at the end of a week, seen from the next one.
+function rollOver(cooked, use) {
+  for (const [id, u] of Object.entries(use)) cooked[id] = u.lots;
+  for (const id of Object.keys(cooked)) { cooked[id] = cooked[id].filter(l => l.q >= .45 && l.d > -77).map(l => ({ q: l.q, d: l.d - 7 })); if (!cooked[id].length) delete cooked[id]; }
+}
+// Everything on hand when a week starts, worked out from the twelve weeks before it. Groceries are settled once per order.
 function before(key) {
-  let food = {}, cooked = {};
-  for (let i = 12; i > 0; i--) {
-    const k = addDays(key, -7 * i), w = plan(k), use = cooking(w, cooked);
-    food = shopping(w, use, food).after;
-    for (const [id, u] of Object.entries(use)) cooked[id] = u.lots;
-    for (const id of Object.keys(cooked)) { cooked[id] = cooked[id].filter(l => l.q >= .45 && l.d > -77).map(l => ({ q: l.q, d: l.d - 7 })); if (!cooked[id].length) delete cooked[id]; }
+  let food = {}, uses = [];
+  const cooked = {};
+  for (let k = tripStart(addDays(key, -84)); k < key; k = addDays(k, 7)) {
+    const use = cooking(plan(k), cooked), l = tripWeeks(k);
+    if (k === l[0]) uses = [];
+    uses.push(use); rollOver(cooked, use);
+    if (k === l.at(-1)) food = shopping(plan(l[0]), uses, food).after;
   }
   return { food, cooked };
 }
 const usage = w => cooking(w, before(w.key).cooked);
-const groceries = w => { const b = before(w.key); return shopping(w, cooking(w, b.cooked), b.food).list; };
+// The list for the order that starts with this week.
+const groceries = w => {
+  const b = before(w.key), uses = tripWeeks(w.key).map((k, i) => { const u = cooking(i ? plan(k) : w, b.cooked); rollOver(b.cooked, u); return u; });
+  return shopping(w, uses, b.food).list;
+};
 
 // Works out when each recipe is cooked. Portions on hand are used first. Cooking then covers the next four days.
 function cooking(w, carried) {
@@ -307,21 +324,21 @@ function cooking(w, carried) {
   return use;
 }
 // The list for a week, and what's left when it's over. Food on hand comes as lots: { u: unit, q: how much, w: week bought }.
-function shopping(w, use, food) {
+function shopping(w, uses, food) {
   const all = items(), out = {}, after = {};
-  const add = (k, q, unit, name) => {
+  const add = (k, q, unit, name, later) => {
     const it = all[k];
     if (!it) return;
     const o = out[k] ||= { key: k, it, amt: {}, from: new Set() };
     o.from.add(name);
-    if (!it.staple && q) { const u = unit || it.unit; o.amt[u] = (o.amt[u] || 0) + q; }
+    if (!it.staple && q) { const u = unit || it.unit; o.amt[u] = (o.amt[u] || 0) + q; if (later) (o.later ||= {})[u] = (o.later[u] || 0) + q; }
   };
-  for (const [id, u] of Object.entries(use)) {
+  uses.forEach((use, n) => Object.entries(use).forEach(([id, u]) => {
     const r = recipe(id);
-    if (!r) continue;
-    if (u.batches) for (const [k, q, unit] of r.batch) add(k, q * u.batches, unit, r.name);
-    if (u.fresh + u.made) for (const [k, q, unit] of r.per || []) add(k, q * (u.fresh + u.made), unit, r.name);
-  }
+    if (!r) return;
+    if (u.batches) for (const [k, q, unit] of r.batch) add(k, q * u.batches, unit, r.name, n);
+    if (u.fresh + u.made) for (const [k, q, unit] of r.per || []) add(k, q * (u.fresh + u.made), unit, r.name, n);
+  }));
   for (const k of new Set([...Object.keys(out), ...Object.keys(food), ...Object.keys(w.have), ...Object.keys(w.bought)])) {
     const it = all[k], g = out[k] || { key: k, it, amt: {} }, h = w.have[k], b = w.bought[k];
     if (!it) continue;
@@ -351,6 +368,18 @@ function shopping(w, use, food) {
     if (rest.length) after[k] = rest;
   }
   return { list: Object.values(out).sort((a, b) => a.it.name.localeCompare(b.it.name)), after };
+}
+// How to keep the part of a two week order that isn't eaten in the first week.
+const KEEP = {
+  bread: 'freeze these slices and toast them from frozen', bun: 'freeze these', naan: 'freeze these', treat: 'freeze this, or buy it that week',
+  banana: 'peel and freeze these once they’re ripe', broccoli: 'buy this part frozen', pepper: 'buy this part frozen, or chop and freeze it', squash: 'buy this part frozen', strawb: 'buy this part frozen',
+  greens: 'buy frozen spinach for cooking, or cabbage for wraps and bowls', mushroom: 'cook and freeze these', greenonion: 'chop and freeze these', grapes: 'freeze these', avocado: 'buy hard ones and chill them once they’re ripe'
+};
+function keepTip(g) {
+  const u = Object.keys(g.later || {})[0];
+  if (!u && u !== '' || g.it.staple || life(g.key, g.it)[1] > 1) return '';
+  const n = Math.min(g.later[u], g.need[u]);
+  return `Second week (${qty(u === 'ct' ? Math.ceil(n - .05) : n, u)}): ${KEEP[g.key] || (g.it.aisle === 'Bakery' ? 'freeze this part' : 'check that this will keep, or buy it frozen')}`;
 }
 const packs = (q, pack) => Math.max(1, Math.ceil(q / pack - .05));
 const toBuy = g => Object.fromEntries(Object.entries(g.amt).map(([u, q]) => [u, u === g.it.unit && g.it.pack ? packs(q, g.it.pack) * g.it.pack : u === 'ct' ? packs(q, 1) : q]));
@@ -429,11 +458,11 @@ function render() {
 }
 // The bar's icons show today: calories eaten, the date, and what's left to buy.
 function drawNav() {
-  const nav = $('nav'), k = monday(), w = plan(k), was = viewer;
+  const nav = $('nav'), k = monday(), w = shopPlan(k), was = viewer;
   document.querySelectorAll('nav button').forEach(b => b.dataset.v === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   nav.style.setProperty('--i', TABS.indexOf(tab));
   viewer = ME.user.id;
-  const eaten = sums(w, (new Date().getDay() + 6) % 7).ate.cal, full = Math.min(1, eaten / target('cal'));
+  const eaten = sums(plan(k), (new Date().getDay() + 6) % 7).ate.cal, full = Math.min(1, eaten / target('cal'));
   viewer = was;
   $('#ring').style.strokeDasharray = `${(62.83 * full).toFixed(1)} 62.83`;
   $('#ring').style.opacity = full ? 1 : 0;
@@ -442,8 +471,8 @@ function drawNav() {
   $('#badge').textContent = left > 99 ? '99+' : left || '';
   $('nav [data-v=shop]').setAttribute('aria-label', left ? `Shop, ${left} left to buy` : 'Shop');
 }
-const steps = () => `<span class="step noprint"><button data-a="week" data-v="-7" aria-label="Previous week">‹</button><button data-a="week" data-v="7" aria-label="Next week">›</button></span>`;
-const weekBar = (title, more, extra) => `<div class="bar"><div class="ttl"><h2>${title}</h2><p>${nice(week)} – ${nice(addDays(week, 6))}${more}${week === monday() ? '' : ' <button class="link noprint" data-a="week" data-v="0">This week</button>'}</p></div>${steps()}</div>${extra}`;
+const steps = () => `<span class="step noprint"><button data-a="week" data-v="-7" aria-label="${tripLength(week) > 1 ? 'Earlier weeks' : 'Previous week'}">‹</button><button data-a="week" data-v="7" aria-label="${tripLength(week) > 1 ? 'Later weeks' : 'Next week'}">›</button></span>`;
+const weekBar = (title, more, extra) => `<div class="bar"><div class="ttl"><h2>${title}</h2><p>${span2()}${more}${tripStart() === tripStart(monday()) ? '' : ' <button class="link noprint" data-a="week" data-v="0">This week</button>'}</p></div>${steps()}</div>${extra}`;
 let onPaper = false;   // printed pages use names, since anyone might read them
 const label = x => x.id === ME.user.id && !onPaper ? 'Me' : x.name;
 const eats = m => eaters(m).find(x => x.id === viewer);
@@ -541,7 +570,7 @@ function todayView() {
       ${t.any ? dayNumbers(t, date, mine) : w.meals.length ? '' : `<div class="start"><p>Nothing is planned this week.</p><button class="main" data-a="fill">Fill the week</button></div>`}
       ${askPush()}${rice.map(p => `<p class="note thaw">${esc(p.text)}</p>`).join('')}${thaw.length ? `<p class="note thaw">For tomorrow, move ${esc(thaw.join(' and '))} from the freezer to the fridge.</p>` : ''}${hero}<div class="lines">${rows}${own}</div>
       <div class="acts more">${can && t.left.length > 1 ? `<button data-a="ateall">I ate all of it</button>` : ''}<button data-a="${mine ? 'addfood' : 'pick'}" data-d="${i}" data-s="extra">Add something else</button></div></section>
-    <aside class="side" aria-label="Groceries">${sideList(w)}</aside></div>`;
+    <aside class="side" aria-label="Groceries">${sideList(shopPlan())}</aside></div>`;
 }
 function numbersDialog() {
   const w = plan(), i = openDay(), date = addDays(week, i), t = sums(w, i), log = dayLog(date), row = (n, o, on) => `<tr${on ? '' : ' class="pl"'}><th scope="row">${esc(n)}</th>${['cal', 'protein', 'carbs', 'fat'].map(k => `<td>${o[k] == null ? '–' : out(o[k])}</td>`).join('')}</tr>`;
@@ -564,7 +593,9 @@ function cardNote(m, use) {
   const [who, guests, , also] = mealNote(m, use, true), tag = use[m.r].tag[m.id], left = ['Leftovers', 'From the freezer'].includes(tag);
   return [left ? tag : recipe(m.r)?.time, who, guests, also.replace('Also covers', 'covers')].filter(Boolean).join(', ');
 }
-function planView() {
+function weekPart(key) {
+  const was = week;
+  week = key;
   const w = plan(), use = usage(w), now = iso(new Date()), days = DAYS.map((_, i) => dayTotals(w, i)), some = days.filter(t => t.any);
   const cell = (i, s, l) => `<td>${w.meals.filter(m => m.d === i && m.s === s).map(m => { const note = mealNote(m, use).filter(Boolean).join(', '); return `<button class="cell${eats(m) ? '' : ' other'}" data-a="meal" data-id="${esc(m.id)}">${esc(nameFor(m))}${note ? `<small>${esc(note)}</small>` : ''}</button>`; }).join('')}<button class="plus noprint" data-a="pick" data-d="${i}" data-s="${s}" aria-label="Add ${l.toLowerCase()} on ${LONG[i]}">+</button></td>`;
   const rows = DAYS.map((d, i) => {
@@ -573,15 +604,20 @@ function planView() {
     return { table: `<tr${k === now ? ' class="now"' : ''}><th scope="row"><button class="link" data-a="day" data-v="${i}"><b>${d}</b> ${+k.slice(8)}</button></th>${SLOTS.map(([s, l]) => cell(i, s, l)).join('')}<td class="n">${cal}${t.any ? `<small>${out(t.protein)} g protein</small>${isMine() ? meter(t.cal, 0, target('cal', k)) : ''}` : ''}</td></tr>`,
       list: `<button class="wk${k === now ? ' now' : ''}" data-a="day" data-v="${i}"><span class="dt"><small>${d}</small><b>${+k.slice(8)}</b></span><span class="ml"><b>${esc(of('dinner') || 'No dinner yet')}</b>${note ? `<small>${esc(note)}</small>` : ''}${of('lunch') ? `<small>Lunch: ${esc(of('lunch'))}</small>` : ''}</span><i>${cal}${t.any ? `<small>${out(t.protein)} g protein</small>` : ''}</i></button>` };
   });
-  return weekBar('Plan', some.length ? `, about ${out(some.reduce((a, t) => a + t.cal, 0) / some.length)} a day` : '', `<div class="acts under noprint"><button class="main" data-a="fill">Fill week</button><button data-a="copyweek">Copy last week</button><button data-a="print" data-v="week">Print</button></div>`) + people() + spareNote(use)
-    + `<div class="wlist noprint">${rows.map(r => r.list).join('')}</div><div class="wtable"><table><thead><tr><th scope="col">Day</th>${SLOTS.map(x => `<th scope="col">${x[1]}</th>`).join('')}<th scope="col">Calories</th></tr></thead><tbody>${rows.map(r => r.table).join('')}</tbody></table></div>`;
+  week = was;
+  return { some, html: `<div class="wlist noprint">${rows.map(r => r.list).join('')}</div><div class="wtable"><table><thead><tr><th scope="col">Day</th>${SLOTS.map(x => `<th scope="col">${x[1]}</th>`).join('')}<th scope="col">Calories</th></tr></thead><tbody>${rows.map(r => r.table).join('')}</tbody></table></div>`, spare: spareNote(use) };
+}
+function planView() {
+  const keys = tripWeeks(), parts = keys.map(weekPart), some = parts.flatMap(p => p.some), two = keys.length > 1;
+  return weekBar('Plan', some.length ? `, about ${out(some.reduce((a, t) => a + t.cal, 0) / some.length)} a day` : '', `<div class="acts under noprint"><button class="main" data-a="fill">${two ? 'Fill 2 weeks' : 'Fill week'}</button><button data-a="copyweek"${two ? ' data-v="trip"' : ''}>${two ? 'Copy last 2 weeks' : 'Copy last week'}</button><button data-a="print" data-v="week">Print</button></div>`) + people()
+    + parts.map((p, i) => `<section data-in="${keys[i]}">${two ? `<div class="top wkh"><h3>${weekName(keys[i])}</h3><button class="link noprint" data-a="fill" data-w="1" aria-label="Fill just ${weekName(keys[i])}">Fill</button></div>` : ''}${p.spare}${p.html}</section>`).join('');
 }
 
 // A staple bought in an earlier week is still in the cupboard until someone says it ran out.
 const owned = (w, g) => { const p = S.pantry[g.key]; return g.it.staple ? p === true || (p?.w && p.w < w.key) : w.have[g.key] === true || g.enough; };
 let having = '';   // the item whose amount is being entered
 function haveDialog(key) {
-  const w = plan(), g = groceries(w).find(x => x.key === key);
+  const w = shopPlan(), g = groceries(w).find(x => x.key === key);
   if (!g) return;
   having = key;
   const it = g.it, kept = howMuch(g.has), h = g.typed || (kept ? (([u, q]) => ({ n: Math.round(q * 100) / 100, u }))(Object.entries(g.has)[0]) : null), units = [];
@@ -596,7 +632,7 @@ function haveDialog(key) {
   }
   // Canned goods are counted by drained weight, so the weight on the label would be too much.
   const label = parseFloat(it.size) * (/^[\d.]+ oz/.test(it.size || '') ? GRAMS.oz : 0), drained = it.unit === 'g' && it.pack && label > it.pack * 1.15;
-  open(it.name, `<form data-f="have"><p>This week needs <b>${esc(Object.entries(g.need).map(([u, q]) => qty(q, u)).join(' + '))}</b>${it.pack > 1 && g.need[it.unit] ? ` (${tidy(g.need[it.unit] / it.pack)} ${esc(plural(it.word, g.need[it.unit] <= it.pack ? 1 : 2))})` : ''}.${kept && !g.typed ? ` You should have ${esc(kept)} left over.` : ''}</p>
+  open(it.name, `<form data-f="have"><p>${tripLength(week) > 1 ? 'These two weeks need' : 'This week needs'} <b>${esc(Object.entries(g.need).map(([u, q]) => qty(q, u)).join(' + '))}</b>${it.pack > 1 && g.need[it.unit] ? ` (${tidy(g.need[it.unit] / it.pack)} ${esc(plural(it.word, g.need[it.unit] <= it.pack ? 1 : 2))})` : ''}.${kept && !g.typed ? ` You should have ${esc(kept)} left over.` : ''}</p>
     <div class="amt"><label class="f">You have<input name="n" type="text" inputmode="decimal" autocomplete="off" value="${h ? h.n : ''}" placeholder="0"></label><label class="f">Unit<select name="u">${units.map(([v, l]) => `<option value="${esc(v)}"${v === h?.u ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
     ${drained ? `<p class="hint">Weights here are drained. One ${esc(it.word)} is about ${it.pack} g.</p>` : ''}<p id="left" class="left" role="status"></p>
     <div class="acts"><button class="main">Save</button><button type="button" data-a="haveall" data-k="${esc(key)}">I have enough</button>${h ? `<button type="button" data-a="unhave" data-k="${esc(key)}">I don’t have any</button>` : ''}</div></form>`);
@@ -610,38 +646,38 @@ function typedAmount() {
 function drawLeft() {
   const h = typedAmount(), out = $('#left');
   if (!h.n) { out.textContent = Number.isNaN(h.n) ? 'Enter a number, like 1.5' : ''; return; }
-  const w = plan(), g = groceries({ ...w, have: { ...w.have, [having]: h }, bought: { ...w.bought, [having]: undefined } }).find(x => x.key === having);
+  const w = shopPlan(), g = groceries({ ...w, have: { ...w.have, [having]: h }, bought: { ...w.bought, [having]: undefined } }).find(x => x.key === having);
   out.textContent = !g ? '' : g.enough ? `That’s enough${g.left[g.it.unit] > (g.it.unit === 'ct' ? .05 : 1) ? `, with ${qty(g.left[g.it.unit], g.it.unit)} to spare` : ''}. Nothing to buy.` : `You’re ${Object.entries(g.amt).map(([u, q]) => qty(q, u)).join(' + ')} short. Buy ${amount(g).buy}.`;
 }
 const by = v => { const id = v?.by || v; return members().length > 1 && typeof id === 'string' && id !== ME.user.id ? `${nameOf(id)} got this` : ''; };
 // Shopping that was never ticked off can't leave anything over, so offer to fix that in one tap.
 function untracked(w) {
-  const k = addDays(w.key, -7), old = plan(k);
+  const k = tripStart(addDays(w.key, -7)), old = plan(k);
   if (!w.meals.length || store.get('mp-skip', []).includes(gid + k) || Object.keys(old.bought).length || Object.keys(old.have).length) return '';
   if (!groceries(old).some(g => !g.it.staple && !owned(old, g))) return '';
-  return `<div class="note noprint"><p>Nothing is ticked off for ${nice(k)} – ${nice(addDays(k, 6))}, so leftovers from that week aren’t counted.</p><div class="acts"><button data-a="allgot" data-v="${k}">I bought it all</button><button data-a="skipweek" data-v="${k}">I didn’t shop</button></div></div>`;
+  return `<div class="note noprint"><p>Nothing is ticked off for ${span2(k)}, so leftovers from then aren’t counted.</p><div class="acts"><button data-a="allgot" data-v="${k}">I bought it all</button><button data-a="skipweek" data-v="${k}">I didn’t shop</button></div></div>`;
 }
 function leftAfter() {
-  const key = addDays(week, 7), b = before(key), all = items();
+  const key = addDays(tripWeeks().at(-1), 7), b = before(key), all = items();
   const rows = [...Object.entries(b.cooked).filter(([id]) => recipe(id)).map(([id, l]) => { const n = l.reduce((t, x) => t + x.q, 0); return [recipe(id).name, `${mix(n)} cooked portion${n > 1.05 ? 's' : ''}`]; }),
     ...Object.entries(b.food).map(([k, l]) => { const o = {}; for (const x of stillGood(k, all[k], l, key)) o[x.u] = (o[x.u] || 0) + x.q; return [all[k].name, howMuch(o)]; }).filter(x => x[1]).sort((x, y) => x[0].localeCompare(y[0]))];
-  return rows.length ? `<details class="noprint" data-s="mp-left"${store.get('mp-left', false) ? ' open' : ''}><summary>Left after this week (${rows.length})</summary><p class="hint">Next week’s list already takes these off.</p><div class="cols">${rows.map(([n, q]) => `<div class="item"><label><span>${esc(n)}<small>${esc(q)}</small></span></label></div>`).join('')}</div></details>` : '';
+  return rows.length ? `<details class="noprint" data-s="mp-left"${store.get('mp-left', false) ? ' open' : ''}><summary>Left after this ${tripLength(week) > 1 ? 'order' : 'week'} (${rows.length})</summary><p class="hint">The next list already takes these off.</p><div class="cols">${rows.map(([n, q]) => `<div class="item"><label><span>${esc(n)}<small>${esc(q)}</small></span></label></div>`).join('')}</div></details>` : '';
 }
 function listView() {
-  const w = plan(), list = groceries(w), group = members().length > 1;
+  const w = shopPlan(), list = groceries(w), group = members().length > 1;
   const buy = list.filter(g => !owned(w, g)), have = list.filter(g => owned(w, g));
   const total = buy.length + w.custom.length;
   const done = buy.filter(g => g.got).length + w.custom.filter(c => c.bought).length;
   const row = g => {
     const a = amount(g), got = g.got, sub = (got && by(w.bought[g.key])) || [a.need, 'for ' + [...g.from].join(', ')].filter(Boolean).join(', '), some = g.typed || howMuch(g.has || {});
-    return `<div class="item${got ? ' done' : ''}"><label><input type="checkbox" data-a="bought" data-k="${esc(g.key)}"${got ? ' checked' : ''}><span>${esc(g.it.name)}${a.buy ? ` – <b>${esc(a.buy)}${g.cart ? ' more' : ''}</b>` : ''}<small>${esc(sub)}</small></span></label><button data-a="have" data-k="${esc(g.key)}" aria-label="${some ? `Change how much ${esc(g.it.name)} you have` : `I already have ${esc(g.it.name)}`}">${some ? 'Edit' : 'Have it'}</button></div>`;
+    return `<div class="item${got ? ' done' : ''}"><label><input type="checkbox" data-a="bought" data-k="${esc(g.key)}"${got ? ' checked' : ''}><span>${esc(g.it.name)}${a.buy ? ` – <b>${esc(a.buy)}${g.cart ? ' more' : ''}</b>` : ''}<small>${esc(sub)}</small>${keepTip(g) ? `<small class="keep">${esc(keepTip(g))}</small>` : ''}</span></label><button data-a="have" data-k="${esc(g.key)}" aria-label="${some ? `Change how much ${esc(g.it.name)} you have` : `I already have ${esc(g.it.name)}`}">${some ? 'Edit' : 'Have it'}</button></div>`;
   };
   const kept = g => {
     const text = g.it.staple || w.have[g.key] === true ? '' : amount(g).need;
     return `<div class="item"><label><span>${esc(g.it.name)}${text ? `<small>${esc(text)}</small>` : ''}</span></label>${text ? `<button data-a="have" data-k="${esc(g.key)}" aria-label="Change how much ${esc(g.it.name)} you have">Edit</button>` : `<button data-a="unhave" data-k="${esc(g.key)}" aria-label="Put ${esc(g.it.name)} back on the list">${g.it.staple ? 'Ran out' : 'Put back'}</button>`}</div>`;
   };
   const section = (name, html) => html ? `<section class="aisle"><h3>${esc(name)}</h3>${html}</section>` : '';
-  return weekBar('Shop', '', `<div class="acts under noprint">${done < total ? '<button data-a="allgot">Got it all</button>' : ''}<button data-a="copy">Copy list</button><button data-a="print" data-v="list">Print</button></div>`)
+  return weekBar('Shop', '', `<div class="acts under noprint">${done < total ? '<button data-a="allgot">Got it all</button>' : ''}<button data-a="copy">Copy list</button><button data-a="print" data-v="list">Print</button><button data-a="trip">${tripLength(week) > 1 ? 'Every 2 weeks' : 'Every week'}</button></div>`)
     + untracked(w)
     + `<form class="addrow noprint" data-f="custom"><input name="name" placeholder="Add something else" aria-label="Add something else" maxlength="120" autocomplete="off"><button class="main">Add</button></form>`
     + (total ? `<p class="tot">${done} of ${total} in the cart${group ? `. For ${esc(members().map(m => m.name).join(', '))}` : ''}</p><div class="meter" aria-hidden="true"><i style="width:${done / total * 100}%"></i></div><div class="cols">`
@@ -755,8 +791,8 @@ const paperBlank = () => `<section class="pg land blankwk"><h1>Week of</h1><tabl
 function paperList(k, later) {
   const w = plan(k), list = groceries(w).filter(g => !owned(w, g) && !g.got), mine = w.custom.filter(c => !c.bought);
   const group = (name, l) => l.length ? `<div class="grp"><h3>${esc(name)}</h3>${l.map(t => `<div class="tick">${t}</div>`).join('')}</div>` : '';
-  const body = AISLES.map(a => group(a, list.filter(g => (AISLES.includes(g.it.aisle) ? g.it.aisle : 'Other') === a).map(g => { const b = amount(g).buy; return `${esc(g.it.name)}${b ? `, <b>${esc(b)}</b>` : ''}`; }))).join('') + group('Added by hand', mine.map(c => esc(c.name)));
-  return `<section class="pg"><h1>Groceries, ${weekName(k)}</h1>${later ? '<p>Assumes you bought everything on the earlier list.</p>' : ''}${body ? `<div class="ticks">${body}</div>` : '<p>Nothing left to buy.</p>'}</section>`;
+  const body = AISLES.map(a => group(a, list.filter(g => (AISLES.includes(g.it.aisle) ? g.it.aisle : 'Other') === a).map(g => { const b = amount(g).buy; return `${esc(g.it.name)}${b ? `, <b>${esc(b)}</b>` : ''}${keepTip(g) ? `<br><small>${esc(keepTip(g))}</small>` : ''}`; }))).join('') + group('Added by hand', mine.map(c => esc(c.name)));
+  return `<section class="pg"><h1>Groceries, ${span2(k)}</h1>${later ? '<p>Assumes you bought everything on the earlier list.</p>' : ''}${body ? `<div class="ticks">${body}</div>` : '<p>Nothing left to buy.</p>'}</section>`;
 }
 // One recipe card. n is batches, or portions for recipes that make one.
 function paperCard(r, n = 1, serve = 1, when = '') {
@@ -816,21 +852,23 @@ function paperRecipes(weeks, planned) {
 }
 function printDialog(from) {
   const group = members().length > 1, box = (n, l, on) => `<label class="check"><input type="checkbox" name="${n}"${on ? ' checked' : ''}> ${l}</label>`;
-  open('Print', `<form data-f="print"><label class="f">Weeks<select name="weeks">${[1, 2, 3, 4].map(n => `<option value="${n}">${n === 1 ? weekName(week) : `${n} weeks, ${nice(week)} – ${nice(addDays(week, 7 * n - 1))}`}</option>`).join('')}</select></label>
+  open('Print', `<form data-f="print"><label class="f">Weeks<select name="weeks">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === tripLength(week) ? ' selected' : ''}>${n === 1 ? weekName(week) : `${n} weeks, ${nice(week)} – ${nice(addDays(week, 7 * n - 1))}`}</option>`).join('')}</select></label>
     <div>${box('cal', 'Weekly calendar', from !== 'list')}${box('list', 'Grocery list', true)}${box('rec', 'Recipes for meals, without snacks and sweets', from !== 'list')}${box('blank', 'Blank calendar to fill in by hand', false)}</div>
     <label class="f">Recipe amounts<select name="amounts"><option value="plan">${group ? 'What we’ll cook, with everyone’s portions' : 'What I’ll cook in this plan'}</option><option value="base">As written in the recipe</option></select></label>
     <button class="main">Print or save as PDF</button><p class="hint">To save a PDF, choose it as the printer.</p></form>`);
 }
 function printPages(o) {
   const weeks = Array.from({ length: o.weeks }, (_, i) => addDays(week, 7 * i)), used = weeks.filter(k => plan(k).meals.length), real = S;
-  let html = '';
+  let html = '', printed = '';
   onPaper = true;
   try {
     S = structuredClone(S);   // a copy, so later lists can count on the earlier shopping being done
-    used.forEach((k, i) => {
+    used.forEach(k => {
       if (o.cal) html += paperWeek(k);
-      if (o.list) html += paperList(k, i > 0);
-      const w = plan(k);
+      const w = shopPlan(k);
+      if (printed === w.key) return;   // one list covers the whole order
+      if (o.list) html += paperList(w.key, printed);
+      printed = w.key;
       for (const [path, v] of ticks(w, groceries(w).filter(g => !owned(w, g) && !g.got).map(g => g.key), true)) {
         const at = path.slice(0, -1).reduce((x, p) => x[p] ||= {}, S);
         at[path.at(-1)] = v;
@@ -883,11 +921,18 @@ function drawSplit() {
   const full = num($('#pot').value), tare = num($('#tare').value) || 0, g = full > tare ? full - tare : 0;
   el.innerHTML = JSON.parse(el.dataset.s).map(([n, part]) => `<li>${esc(n)}: <b>${g ? Math.round(g * part).toLocaleString() + ' g' : Math.round(part * 100) + '%'}</b></li>`).join('');
 }
-function fillDialog() {
+const presetMeals = v => seed.presets[v].days.flatMap((day, i) => SLOTS.flatMap(([s]) => day[s].map(m => ({ d: i, s, ...m }))));
+function fillDialog(only) {
+  const two = tripLength(week) > 1 && !only;
   const goal = target('cal', addDays(week, 6)), n = members().length > 1 ? 0 : Math.min(3, Math.round((goal - 2000) / 100)), suggested = n > 0 ? n : 0, on = k => suggested === k ? ' class="main"' : '';
-  open('Fill week', whoBoxes(members().map(m => m.id), 'Fill for') + `<p>Replaces ${members().length > 1 ? 'their' : 'the'} meals for ${nice(week)} – ${nice(addDays(week, 6))}. Extras stay.</p><div class="acts">${seed.presets.map((p, i) => `<button data-a="preset" data-v="${i}">${esc(p.name)}</button>`).join('')}<button data-a="copyweek">Copy last week</button></div>
+  open(two ? 'Fill two weeks' : 'Fill week', whoBoxes(members().map(m => m.id), 'Fill for') + `<p>Replaces ${members().length > 1 ? 'their' : 'the'} meals for ${two ? span2() : weekName(week)}. Extras stay.</p>${two ? `<div class="acts"><button class="main" data-a="presets" data-v="0 3">Start here, then Big pans</button><button class="main" data-a="presets" data-v="2 1">Mix it up, then Chili week</button><button data-a="copyweek" data-v="trip">Copy the last two weeks</button></div><p class="hint">To fill just one of the weeks, tap Fill beside its dates.</p>` : `<div class="acts">${seed.presets.map((p, i) => `<button data-a="preset" data-v="${i}">${esc(p.name)}</button>`).join('')}<button data-a="copyweek">Copy last week</button></div>`}
     <h3>Daily extras</h3><p>${suggested ? `Your goal is ${out(goal)} calories that week and these plans come to about 2,000, so add the highlighted one.` : 'Adds these to every day, for weeks when you want more than about 2,000 calories.'}</p><div class="acts"><button${on(3)} data-a="extras" data-v="xyog xpb xrice">Yogurt, peanut butter, rice (+300)</button><button${on(2)} data-a="extras" data-v="xyog xpb">Yogurt, peanut butter (+200)</button><button${on(1)} data-a="extras" data-v="xyog">Yogurt (+100)</button><button data-a="extras" data-v="">No extras</button></div>
-    <h3>Start over</h3><div class="acts"><button class="danger" data-a="clear">Clear these meals</button></div>`);
+    ${two ? '' : '<h3>Start over</h3><div class="acts"><button class="danger" data-a="clear">Clear these meals</button></div>'}`);
+}
+function tripDialog() {
+  const t = S.prefs?.trip, on = t?.weeks === 2, late = new Date().getDay() > 2 || new Date().getDay() === 0, pick = on && tripStart(monday()) === monday() ? 0 : on ? 7 : late ? 7 : 0;
+  open('Grocery orders', `<form data-f="trip"><label class="f">Order groceries<select name="weeks"><option value="2"${on || !t ? ' selected' : ''}>Every 2 weeks</option><option value="1"${t && !on ? ' selected' : ''}>Every week</option></select></label><label class="f">Start with the week of<select name="from">${[0, 7, 14].map(n => { const k = addDays(monday(), n); return `<option value="${k}"${n === pick ? ' selected' : ''}>${n ? '' : 'This week, '}${nice(k)}</option>`; }).join('')}</select></label>
+    <p>With two weeks, Plan and Shop show both weeks and one list covers them. Fresh things you won’t get to until the second week get a tip, like what to freeze or buy frozen.</p><p class="hint">This is for everyone in ${esc(group().name)}.</p><button class="main">Save</button></form>`);
 }
 const suggest = cal => Math.round(cal / 100) / 20;
 function settingsDialog() {
@@ -1342,11 +1387,11 @@ async function copyText(text) {
   return ok;
 }
 async function copyList() {
-  const w = plan(), out = [];
+  const w = shopPlan(), out = [];
   const list = groceries(w).filter(g => !owned(w, g) && !g.got);
   for (const a of AISLES) {
     const l = list.filter(g => (AISLES.includes(g.it.aisle) ? g.it.aisle : 'Other') === a);
-    if (l.length) out.push(a, ...l.map(g => { const b = amount(g).buy; return '- ' + g.it.name + (b ? ': ' + b : ''); }), '');
+    if (l.length) out.push(a, ...l.map(g => { const b = amount(g).buy; return '- ' + g.it.name + (b ? ': ' + b : '') + (keepTip(g) ? `\n    ${keepTip(g)}` : ''); }), '');
   }
   const mine = w.custom.filter(c => !c.bought);
   if (mine.length) out.push('Added by hand', ...mine.map(c => '- ' + c.name));
@@ -1354,17 +1399,17 @@ async function copyList() {
   toast(await copyText(text) ? 'List copied' : 'Copying isn’t available here. Try Print instead.');
 }
 // Takes the chosen people out of this week's meals, then adds the new ones for them.
-function refill(ids, inPart, fresh) {
+function refill(ids, inPart, fresh, key = week) {
   if (!ids.length) return toast('Pick at least one person');
-  const all = ids.length === members().length, w = plan(), list = [];
+  const all = ids.length === members().length, w = plan(key), bag = shopPlan(key), list = [];
   for (const m of w.meals.filter(inPart)) {
     const rest = eaters(m).map(x => x.id).filter(x => !ids.includes(x));
-    if (all || (!rest.length && !m.plus)) list.push([ref('meals', m.id), null]);
-    else if (rest.length < eaters(m).length) list.push([ref('meals', m.id), { ...bare(m), who: rest }]);
+    if (all || (!rest.length && !m.plus)) list.push([ref('meals', m.id, key), null]);
+    else if (rest.length < eaters(m).length) list.push([ref('meals', m.id, key), { ...bare(m), who: rest }]);
   }
   const t = Date.now();
-  fresh.forEach((m, i) => list.push([ref('meals', newId('m')), { ...m, o: t + i, ...(m.who || !all ? { who: m.who || ids } : {}) }]));
-  if (all && fresh.length && fresh[0].s !== 'extra') { Object.keys(w.have).forEach(k => { if (w.have[k] === true) list.push([ref('have', k), null]); }); Object.keys(w.bought).forEach(k => { if (!w.bought[k].q) list.push([ref('bought', k), null]); }); }
+  fresh.forEach((m, i) => list.push([ref('meals', newId('m'), key), { ...m, o: t + i, ...(m.who || !all ? { who: m.who || ids } : {}) }]));
+  if (all && fresh.length && fresh[0].s !== 'extra') { Object.keys(bag.have).forEach(k => { if (bag.have[k] === true) list.push([ref('have', k, bag.key), null]); }); Object.keys(bag.bought).forEach(k => { if (!bag.bought[k].q) list.push([ref('bought', k, bag.key), null]); }); }
   if (list.length) change(...list);
   render(); close();
 }
@@ -1429,11 +1474,14 @@ const act = {
   bump(d) { const x = plan().meals.find(m => m.id === d.id), now = sizeOf(x, ME.user); setMeal(d.id, m => { m.size = { ...m.size, [ME.user.id]: Math.min(5, Math.max(.1, Math.round((now + +d.v) * 100) / 100)) }; }); },
   theme(d) { store.set('mp-theme', d.v); setTheme(); document.querySelectorAll('[data-a=theme]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); },
   tab(d) { tab = d.v; if (tab === 'today') { day = null; week = monday(); } history.replaceState(null, '', '#' + tab); render(); scrollTo(0, 0); },
-  week(d) { week = +d.v ? addDays(week, +d.v) : monday(); day = week === monday() ? null : 0; render(); },
+  week(d) {
+    const whole = ['plan', 'shop'].includes(tab), l = tripWeeks();   // Plan and Shop move a whole order at a time
+    week = !+d.v ? monday() : !whole ? addDays(week, +d.v) : +d.v > 0 ? addDays(l.at(-1), 7) : tripStart(addDays(l[0], -7)); day = week === monday() ? null : 0; render();
+  },
   today() { week = monday(); day = null; render(); },
   day(d) { const same = week === monday() && +d.v === (new Date().getDay() + 6) % 7; day = same ? null : +d.v; if (tab !== 'today') { tab = 'today'; history.replaceState(null, '', '#today'); scrollTo(0, 0); } render(); },
-  close() { queue = []; close(); }, settings: settingsDialog, fill: fillDialog, import: () => importDialog(), copy: copyList,
-  print(d) { printDialog(d.v); },
+  close() { queue = []; close(); }, settings: settingsDialog, fill(d) { if (tab === 'plan' && !d.w) week = tripStart(); fillDialog(d.w); }, import: () => importDialog(), copy: copyList,
+  print(d) { week = tripStart(); printDialog(d.v); },
   printone(d) { toPaper(`<section class="pg book">${paperCard(recipe(d.id))}</section>`); },
   printbook() { const list = picked(); toPaper(paperBook(list)); },
   pick(d) { pick(+d.d, d.s); },
@@ -1449,23 +1497,25 @@ const act = {
   eat(d, el) { setMeal(d.id, m => { const ids = eaters(m).map(x => x.id).filter(x => x !== d.u); if (el.checked) ids.push(d.u); if (whoList(ids)) m.who = ids; else delete m.who; }); },
   size(d, el) { const v = num(el.value); setMeal(d.id, m => { m.size = { ...m.size }; if (v && v <= 5) m.size[d.u] = v; else delete m.size[d.u]; }); },
   plus(d, el) { const v = Math.min(20, num(el.value) || 0); setMeal(d.id, m => { if (v) m.plus = v; else delete m.plus; }); },
-  preset(d) { refill(chosen(), notExtra, seed.presets[d.v].days.flatMap((day, i) => SLOTS.flatMap(([s]) => day[s].map(m => ({ d: i, s, ...m }))))); },
-  copyweek() {
+  preset(d) { refill(chosen(), notExtra, presetMeals(d.v)); },
+  presets(d) { const ids = chosen(); if (!ids.length) return toast('Pick at least one person'); const l = d.v.split(' '); tripWeeks().forEach((k, i) => refill(ids, notExtra, presetMeals(l[i % l.length]), k)); toast('Both weeks are filled'); },
+  copyweek(d) {
     // Without the Fill week window open it means everyone.
-    const asked = $('#dlg').open, ids = asked ? chosen() : members().map(m => m.id), all = ids.length === members().length;
-    if (!asked && plan().meals.some(notExtra) && !confirm('Replace this week’s meals with last week’s?')) return;
-    const old = plan(addDays(week, -7)).meals.filter(notExtra).map(m => { const { id, fresh, ...x } = m, who = eaters(m).map(y => y.id).filter(y => ids.includes(y)); if (all) { if (!m.who) delete x.who; } else { x.who = who; delete x.plus; } return who.length || (all && m.plus) ? x : null; }).filter(Boolean);
-    if (!old.length) return toast('Last week is empty');
-    refill(ids, notExtra, old);
+    const asked = $('#dlg').open, ids = asked ? chosen() : members().map(m => m.id), all = ids.length === members().length, both = d.v === 'trip', to = both ? tripWeeks() : [week];
+    if (!asked && to.some(k => plan(k).meals.some(notExtra)) && !confirm(both ? 'Replace these two weeks of meals with the two before?' : 'Replace this week’s meals with last week’s?')) return;
+    const old = to.map(k => plan(addDays(k, -7 * to.length)).meals.filter(notExtra).map(m => { const { id, fresh, ...x } = m, who = eaters(m).map(y => y.id).filter(y => ids.includes(y)); if (all) { if (!m.who) delete x.who; } else { x.who = who; delete x.plus; } return who.length || (all && m.plus) ? x : null; }).filter(Boolean));
+    if (!old.some(l => l.length)) return toast(both ? 'The two weeks before are empty' : 'Last week is empty');
+    to.forEach((k, i) => old[i].length && refill(ids, notExtra, old[i], k));
   },
   clear() { if (confirm('Clear these meals for this week?')) refill(chosen(), () => true, []); },
-  extras(d) { refill(chosen(), isExtra, d.v ? DAYS.flatMap((_, i) => d.v.split(' ').map(r => ({ d: i, s: 'extra', r }))) : []); },
-  bought(d, el) { change(...ticks(plan(), [d.k], el.checked)); render(); },
+  extras(d) { const ids = chosen(); tripWeeks().forEach(k => refill(ids, isExtra, d.v ? DAYS.flatMap((_, i) => d.v.split(' ').map(r => ({ d: i, s: 'extra', r }))) : [], k)); },
+  trip: tripDialog,
+  bought(d, el) { change(...ticks(shopPlan(), [d.k], el.checked)); render(); },
   allgot(d) {
-    const w = plan(d.v || week), list = groceries(w).filter(g => !owned(w, g) && !g.got).map(g => g.key);
+    const w = shopPlan(d.v || week), list = groceries(w).filter(g => !owned(w, g) && !g.got).map(g => g.key);
     if (!d.v && !confirm('Tick off everything on this list?')) return;
-    change(...ticks(w, list, true), ...(d.v ? [] : w.custom.filter(c => !c.bought).map(c => [ref('custom', c.id), { name: c.name, bought: ME.user.id }])));
-    render(); toast(d.v ? 'Leftovers from that week now count' : 'All ticked off');
+    change(...ticks(w, list, true), ...(d.v ? [] : w.custom.filter(c => !c.bought).map(c => [shopRef('custom', c.id), { name: c.name, bought: ME.user.id }])));
+    render(); toast(d.v ? 'Those leftovers now count' : 'All ticked off');
   },
   skipweek(d) { store.set('mp-skip', [...store.get('mp-skip', []), gid + d.v].slice(-30)); render(); },
   fresh(d, el) { setMeal(d.id, m => { if (el.checked) m.fresh = true; else delete m.fresh; }); },
@@ -1473,16 +1523,16 @@ const act = {
     if (!items()[d.k].staple) return haveDialog(d.k);
     change([['pantry', d.k], true]); render(); toast('Moved to Already have');
   },
-  haveall(d) { change([ref('have', d.k), true], [ref('bought', d.k), null]); render(); close(); toast('Moved to Already have'); },
+  haveall(d) { change([shopRef('have', d.k), true], [shopRef('bought', d.k), null]); render(); close(); toast('Moved to Already have'); },
   unhave(d) {
-    const it = items()[d.k], w = plan();
+    const it = items()[d.k], w = shopPlan();
     // Typing an amount or saying there's none beats the leftovers the app worked out.
-    change(it.staple ? [['pantry', d.k], null] : [ref('have', d.k), before(week).food[d.k] ? { n: 0, u: it.unit } : null]);
-    if (it.staple && w.bought[d.k]) change([ref('bought', d.k), null]);
+    change(it.staple ? [['pantry', d.k], null] : [shopRef('have', d.k), before(tripStart()).food[d.k] ? { n: 0, u: it.unit } : null]);
+    if (it.staple && w.bought[d.k]) change([shopRef('bought', d.k), null]);
     render(); close();
   },
-  cbought(d, el) { change([ref('custom', d.k), { name: plan().custom.find(c => c.id === d.k).name, bought: el.checked ? ME.user.id : false }]); render(); },
-  cdel(d) { change([ref('custom', d.k), null]); render(); },
+  cbought(d, el) { change([shopRef('custom', d.k), { name: shopPlan().custom.find(c => c.id === d.k).name, bought: el.checked ? ME.user.id : false }]); render(); },
+  cdel(d) { change([shopRef('custom', d.k), null]); render(); },
   groups: groupsDialog, switch(d) { switchGroup(d.id); }, gate(d) { gate(d.v); },
   invite() { account(async () => {
     const o = await api('POST', `/api/groups/${gid}/invite`), link = `${location.origin}/#join=${o.code}`;
@@ -1530,7 +1580,7 @@ const act = {
   backup() { download(`meal-planner-backup-${iso(new Date())}.json`, S); },
   async install() { installEvent?.prompt(); installEvent = null; close(); }
 };
-document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (el && !el.matches('input')) { if (el.type === 'submit' && el.form) e.preventDefault(); act[el.dataset.a]?.(el.dataset, el); } });
+document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (el && !el.matches('input')) { if (el.type === 'submit' && el.form) e.preventDefault(); const at = el.closest('[data-in]'); if (at) week = at.dataset.in; act[el.dataset.a]?.(el.dataset, el); } });
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.matches('input[type=checkbox][data-a]')) act[el.dataset.a](el.dataset, el);
@@ -1561,7 +1611,7 @@ document.addEventListener('submit', async e => {
   if (kindOf === 'custom') {
     const name = f.elements.name.value.trim();
     if (!name) return;
-    change([ref('custom', newId('x-')), { name, bought: false }]); render(); $('form[data-f=custom] input').focus();
+    change([shopRef('custom', newId('x-')), { name, bought: false }]); render(); $('form[data-f=custom] input').focus();
   } else if (kindOf === 'print') {
     const e = f.elements;
     printPages({ weeks: +e.weeks.value, cal: e.cal.checked, list: e.list.checked, rec: e.rec.checked, blank: e.blank.checked, plan: e.amounts.value === 'plan' });
@@ -1582,11 +1632,14 @@ document.addEventListener('submit', async e => {
     if (!from || !by || !to || to < 1000 || from < to || (from - to) / by > 40) { f.querySelector('.err').textContent = to < 1000 ? 'Stop at 1,000 calories or more.' : 'Start at a higher number than you stop at.'; return; }
     for (let c = from, k = f.elements.on.value; ; c -= by, k = addDays(k, 7 * every)) { list.push([['steps', k], Math.max(to, c)]); if (c <= to) break; }
     logChange(...stepList().map(([k]) => [['steps', k], null]), ...list); render(); close(); toast('Steps saved');
+  } else if (kindOf === 'trip') {
+    const weeks = +f.elements.weeks.value, from = f.elements.from.value;
+    change([['prefs', 'trip'], { from, weeks }]); if (weeks > 1) week = from; render(); close(); toast(weeks > 1 ? 'One list now covers two weeks' : 'Back to a list for each week');
   } else if (kindOf === 'have') {
     const h = typedAmount();
     if (Number.isNaN(h.n)) return f.elements.n.focus();
-    change([ref('have', having), h.n || before(week).food[having] ? h : null], [ref('bought', having), null]); render(); close();
-    if (h.n) toast(owned(plan(), groceries(plan()).find(g => g.key === having)) ? 'Moved to Already have' : 'List updated');
+    change([shopRef('have', having), h.n || before(tripStart()).food[having] ? h : null], [shopRef('bought', having), null]); render(); close();
+    if (h.n) toast(owned(shopPlan(), groceries(shopPlan()).find(g => g.key === having)) ? 'Moved to Already have' : 'List updated');
   } else if (['setup', 'login', 'join'].includes(kindOf)) {
     const v = Object.fromEntries(new FormData(f)), b = f.querySelector('.main');
     v.cal = num(v.cal); b.disabled = true;

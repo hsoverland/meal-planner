@@ -44,7 +44,7 @@ KEY = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 DATE = re.compile(r"^\d{4}-\d\d-\d\d$")
 USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,30}$")
 LOCK = threading.RLock()
-GROUP_EMPTY = {"rev": 0, "weeks": {}, "recipes": {}, "items": {}, "pantry": {}}
+GROUP_EMPTY = {"rev": 0, "weeks": {}, "recipes": {}, "items": {}, "pantry": {}, "prefs": {}}
 AUTH_EMPTY = {"users": {}, "sessions": {}, "groups": {}, "invites": {}}
 LOG_EMPTY = {"rev": 0, "days": {}, "weight": {}, "steps": {}, "prefs": {}}
 PUSH_EMPTY = {"key": "", "subs": {}, "ran": "", "told": "", "latest": None}
@@ -306,6 +306,8 @@ def apply_changes(g, changes):
         path, value = c
         if len(path) == 2 and path[0] in ("recipes", "items", "pantry"):
             box = g[path[0]]
+        elif path == ["prefs", "trip"] and (value is None or isinstance(value, dict) and DATE.match(str(value.get("from"))) and value.get("weeks") in (1, 2, 3, 4)):
+            box = g["prefs"]   # how many weeks one grocery order covers
         elif len(path) == 4 and path[0] == "weeks" and path[2] in ("meals", "have", "bought", "custom"):
             box = g["weeks"].setdefault(path[1], {}).setdefault(path[2], {})
         else:
