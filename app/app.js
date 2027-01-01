@@ -530,11 +530,13 @@ function dayBars(w, i) {
   return `<div class="strip"><button class="arr" data-a="week" data-v="-7" aria-label="Previous week">‹</button><div class="days">${goal ? `<span class="goal" aria-hidden="true" style="--at:${(goal / top).toFixed(3)}"></span>` : ''}${days.map((t, n) => { const k = addDays(week, n); return `<button data-a="day" data-v="${n}"${n === i ? ' aria-current="date"' : ''}${k === now ? ' class="now"' : ''} aria-label="${LONG[n]}, ${nice(k)}, ${out(t.cal)} calories"><span class="stack">${bar(t)}</span><small>${DAYS[n]}</small><b>${+k.slice(8)}</b></button>`; }).join('')}</div><button class="arr" data-a="week" data-v="7" aria-label="Next week">›</button></div>`;
 }
 const meter = (ate, planned, goal, cls = '') => `<span class="meter ${cls}" aria-hidden="true"><i class="pl" style="width:${Math.min(100, (ate + planned) / goal * 100).toFixed(1)}%"></i><i style="width:${Math.min(100, ate / goal * 100).toFixed(1)}%"></i></span>`;
+// One row: calories, then the three macros. Tapping it opens everything else.
 function dayNumbers(t, date, mine) {
-  const goal = target('cal', date), left = goal - t.ate.cal, big = !mine ? `<b>${out(t.all.cal)}</b> calories planned` : t.n ? `<b>${out(Math.abs(left))}</b> calories ${left < 0 ? 'over' : 'left'}` : `<b>${out(t.all.cal)}</b> of ${out(goal)} planned`;
-  const over = mine && t.n && t.plan.cal ? `<small>${out(t.all.cal)} with what’s still planned</small>` : '';
-  return `<div class="sum"><p>${big}${over}</p>${mine ? '<button class="link" data-a="numbers">All numbers</button>' : ''}</div>
-    <div class="macros">${[['protein', 'Protein', 'p'], ['carbs', 'Carbs', 'c'], ['fat', 'Fat', 'f']].map(([k, l, c]) => { const g = target(k, date), v = t.n ? t.ate[k] : t.all[k]; return `<div><small>${l}</small><p><b>${out(v)}</b>${mine ? ` / ${g} g` : ' g'}</p>${mine ? meter(t.ate[k], t.plan[k], g, c) : ''}</div>`; }).join('')}</div>`;
+  const goal = target('cal', date), left = goal - t.ate.cal;
+  const col = (label, big, rest, bar) => `<span><small>${label}</small><span class="v"><b>${big}</b>${rest}</span>${bar}</span>`;
+  const cells = col('Calories', out(mine && t.n ? Math.abs(left) : t.all.cal), mine ? t.n ? left < 0 ? ' over' : ' left' : ` / ${out(goal)}` : '', mine ? meter(t.ate.cal, t.plan.cal, goal) : '')
+    + [['protein', 'Protein', 'p'], ['carbs', 'Carbs', 'c'], ['fat', 'Fat', 'f']].map(([k, l, c]) => { const g = target(k, date); return col(l, out(t.n ? t.ate[k] : t.all[k]), mine ? ` / ${g}` : ' g', mine ? meter(t.ate[k], t.plan[k], g, c) : ''); }).join('');
+  return mine ? `<button class="sum" data-a="numbers" aria-label="All numbers for the day">${cells}</button>` : `<div class="sum">${cells}</div>`;
 }
 // The meal to show big: the next one not eaten today, or the day's dinner.
 function nextUp(all, date, log) {
@@ -549,27 +551,26 @@ function todayView() {
   const t = sums(w, i), all = w.meals.filter(m => m.d === i), main = nextUp(all, date, log), can = mine && date <= now;
   const title = date === now ? 'Today' : date === addDays(now, 1) ? 'Tomorrow' : LONG[i];
   const cookable = m => recipe(m.r)?.steps?.length && use[m.r].cook[m.id];
-  const hero = main ? `<section class="hero"><button class="hb" data-a="meal" data-id="${esc(main.id)}"><small>${esc([date === now && mine ? `Next up, ${slotName(main.s).toLowerCase()}` : slotName(main.s), recipe(main.r)?.time].filter(Boolean).join(', '))}</small><b>${esc(nameFor(main))}</b>${mealNote(main, use, true).filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</button>
-      ${cookable(main) || can && eats(main) ? `<div class="acts noprint">${cookable(main) ? `<button class="main" data-a="cook" data-id="${esc(main.id)}">Start cooking</button>` : ''}${can && eats(main) && !log[logKey(main)] ? `<button data-a="ate" data-id="${esc(main.id)}">I ate this</button>` : ''}</div>` : ''}</section>`
-    : all.some(m => m.s === 'dinner') ? '' : `<button class="hero none" data-a="pick" data-d="${i}" data-s="dinner"><b>Plan dinner</b></button>`;
   const right = o => o.cal != null ? `<i>${out(o.cal)} cal${o.protein != null ? `<small>${out(o.protein)} g protein</small>` : ''}</i>` : '';
   const line = m => {
-    const x = eats(m), got = log[logKey(m)], note = mealNote(m, use, true).filter(Boolean).join('. ');
-    return `<div class="ln${got ? ' ate' : ''}">${can && x ? `<label class="eat"><input type="checkbox" data-a="ate" data-id="${esc(m.id)}"${got ? ' checked' : ''} aria-label="I ate ${esc(nameFor(m))}"></label>` : ''}<button class="line${x ? '' : ' other'}" data-a="meal" data-id="${esc(m.id)}"><span><small>${esc(m.s === 'extra' ? 'Extra' : slotName(m.s))}</small><b>${esc(nameFor(m))}</b>${note ? `<small>${esc(note)}</small>` : ''}</span>${right(got || worth(m, x || { size: 1 }))}</button></div>`;
+    const x = eats(m), got = log[logKey(m)], big = m === main && !got, n = use[m.r].cook[m.id];
+    const about = [big && mine && date === now ? `Next up: ${slotName(m.s).toLowerCase()}` : slotName(m.s), cardNote(m, use, true), n && n !== 1 && recipe(m.r)?.yields > 1 ? `${mix(n)} batches` : ''].filter(Boolean).join(', ');
+    return `<div class="ln${got ? ' ate' : ''}${big ? ' next' : ''}">${can && x ? `<label class="eat"><input type="checkbox" data-a="ate" data-id="${esc(m.id)}"${got ? ' checked' : ''} aria-label="I ate ${esc(nameFor(m))}"></label>` : ''}<button class="line" data-a="meal" data-id="${esc(m.id)}"><span><small>${esc(about)}</small><b>${esc(nameFor(m))}</b></span>${right(got || worth(m, x || { size: 1 }))}</button>${big && cookable(m) ? `<button class="go noprint" data-a="cook" data-id="${esc(m.id)}" aria-label="Start cooking ${esc(nameFor(m))}">Cook</button>` : ''}</div>`;
   };
-  const rows = SLOTS.map(([s, l]) => {
-    const list = all.filter(m => m.s === s), rest = list.filter(m => m !== main);
-    return list.length ? rest.map(line).join('') : s === 'dinner' || s === 'extra' ? '' : `<button class="line blank" data-a="pick" data-d="${i}" data-s="${s}">Add ${l.toLowerCase()}</button>`;
-  }).join('');
+  const shown = all.filter(eats), rest = all.filter(m => !eaters(m).length);
+  const rows = SLOTS.map(([s, l]) => shown.filter(m => m.s === s).map(line).join('') || (s === 'extra' ? '' : `<button class="line blank" data-a="pick" data-d="${i}" data-s="${s}">Add ${l.toLowerCase()}</button>`)).join('');
+  // Someone else's meals are on their own view. Ones nobody is down for would be lost, so they get a line.
+  const theirs = rest.map(m => { return `<button class="link" data-a="meal" data-id="${esc(m.id)}">${esc(`${m.plus ? 'Guests' : 'Nobody'}: ${nameFor(m)}`)}</button>`; }).join('');
   const own = Object.entries(log).filter(([k]) => !all.some(m => logKey(m) === k)).map(([k, f]) => `<div class="ln ate"><span class="eat" aria-hidden="true"><b class="tk"></b></span><button class="line" data-a="food" data-k="${esc(k)}"><span><small>${f.s ? esc(slotName(f.s)) : 'Added by you'}</small><b>${esc(f.n)}</b></span>${right(f)}</button></div>`).join('');
   const next = i < 6 ? w : plan(addDays(week, 7)), nu = i < 6 ? use : usage(next);
   const thaw = [...new Set(next.meals.filter(m => m.d === (i + 1) % 7 && nu[m.r].tag[m.id] === 'From the freezer').map(nameFor))];
   const rice = [ricePot(week), i === 6 && ricePot(addDays(week, 7))].filter((p, n) => p && p.on === (n ? -1 : i));
-  return `<div class="home"><section class="dayv"><div class="top"><div class="ttl"><h2>${title}</h2><p>${title === LONG[i] ? '' : LONG[i] + ', '}${nice(date)}${date === now ? '' : ' <button class="link" data-a="today">Back to today</button>'}</p></div></div>${people()}
+  const prep = [...rice.map(p => p.text), thaw.length ? `For tomorrow, move ${thaw.join(' and ')} from the freezer to the fridge.` : ''].filter(Boolean);
+  return `<div class="home"><section class="dayv"><div class="top"><div class="ttl"><h2>${title}</h2><p>${title === LONG[i] ? '' : DAYS[i] + ', '}${nice(date)}${date === now ? '' : ' <button class="link" data-a="today" aria-label="Back to today">Today</button>'}${ME.groups.length > 1 ? ` <button class="link ingrp" data-a="groups">${esc(group().name)}</button>` : ''}</p></div>${people()}</div>
       ${dayBars(w, i)}
       ${t.any ? dayNumbers(t, date, mine) : w.meals.length ? '' : `<div class="start"><p>Nothing is planned this week.</p><button class="main" data-a="fill">Fill the week</button></div>`}
-      ${askPush()}${rice.map(p => `<p class="note thaw">${esc(p.text)}</p>`).join('')}${thaw.length ? `<p class="note thaw">For tomorrow, move ${esc(thaw.join(' and '))} from the freezer to the fridge.</p>` : ''}${hero}<div class="lines">${rows}${own}</div>
-      <div class="acts more">${can && t.left.length > 1 ? `<button data-a="ateall">I ate all of it</button>` : ''}<button data-a="${mine ? 'addfood' : 'pick'}" data-d="${i}" data-s="extra">Add something else</button></div></section>
+      ${prep.length ? `<details class="prep"><summary>${esc(prep.join(' '))}</summary></details>` : ''}<div class="lines">${rows}${own}</div>${theirs ? `<p class="theirs">${theirs}</p>` : ''}
+      <div class="acts more">${can && t.left.length > 1 ? `<button data-a="ateall">I ate all of it</button>` : ''}<button data-a="${mine ? 'addfood' : 'pick'}" data-d="${i}" data-s="extra">Add something</button></div></section>
     <aside class="side" aria-label="Groceries">${sideList(shopPlan())}</aside></div>`;
 }
 function numbersDialog() {
@@ -589,9 +590,9 @@ function sideList(w) {
 }
 
 // Short enough for a card: how long, who else, and what it covers later.
-function cardNote(m, use) {
+function cardNote(m, use, brief) {
   const [who, guests, , also] = mealNote(m, use, true), tag = use[m.r].tag[m.id], left = ['Leftovers', 'From the freezer'].includes(tag);
-  return [left ? tag : recipe(m.r)?.time, who, guests, also.replace('Also covers', 'covers')].filter(Boolean).join(', ');
+  return [left ? tag.toLowerCase().replace(/^./, c => brief ? c : c.toUpperCase()) : brief && minutes(recipe(m.r) || {}) < 10 ? '' : recipe(m.r)?.time, brief ? '' : who, guests, also.replace('Also covers', 'covers')].filter(Boolean).join(', ');
 }
 function weekPart(key) {
   const was = week;
@@ -609,7 +610,7 @@ function weekPart(key) {
 }
 function planView() {
   const keys = tripWeeks(), parts = keys.map(weekPart), some = parts.flatMap(p => p.some), two = keys.length > 1;
-  return weekBar('Plan', some.length ? `, about ${out(some.reduce((a, t) => a + t.cal, 0) / some.length)} a day` : '', `<div class="acts under noprint"><button class="main" data-a="fill">${two ? 'Fill 2 weeks' : 'Fill week'}</button><button data-a="copyweek"${two ? ' data-v="trip"' : ''}>${two ? 'Copy last 2 weeks' : 'Copy last week'}</button><button data-a="print" data-v="week">Print</button></div>`) + people()
+  return weekBar('Plan', some.length ? `, about ${out(some.reduce((a, t) => a + t.cal, 0) / some.length)} a day` : '', `<div class="acts under noprint"><button class="main" data-a="fill">${two ? 'Fill 2 weeks' : 'Fill week'}</button><button data-a="copyweek"${two ? ' data-v="trip"' : ''}>${two ? 'Copy last 2 weeks' : 'Copy last week'}</button><button data-a="print" data-v="week">Print</button></div>`) + askPush() + people()
     + parts.map((p, i) => `<section data-in="${keys[i]}">${two ? `<div class="top wkh"><h3>${weekName(keys[i])}</h3><button class="link noprint" data-a="fill" data-w="1" aria-label="Fill just ${weekName(keys[i])}">Fill</button></div>` : ''}${p.spare}${p.html}</section>`).join('');
 }
 
@@ -1443,7 +1444,7 @@ const act = {
   ate(d) {
     const m = plan().meals.find(x => x.id === d.id), date = addDays(week, m.d), had = dayLog(date)[logKey(m)], from = $('#dlg').open;
     logChange([['days', date, logKey(m)], had ? null : snapshot(m)]); render(); close();
-    if (from || !had) toast(had ? 'Taken off' : `Counted for ${date === iso(new Date()) ? 'today' : LONG[m.d]}`);
+    if (from) toast(had ? 'Taken off' : `Counted for ${date === iso(new Date()) ? 'today' : LONG[m.d]}`);
   },
   ateall() { const i = openDay(), date = addDays(week, i); logChange(...sums(plan(), i).left.map(m => [['days', date, logKey(m)], snapshot(m)])); render(); toast('Everything is ticked'); },
   numbers: numbersDialog, addfood: foodDialog,
