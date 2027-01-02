@@ -1,7 +1,10 @@
 {
-  "version": "2.0.1",
+  "version": "2.1.0",
   "notes": [
+    "Recipes are sized to your group. The app works out how much to cook from everyone's portions, so there are no odd leftovers.",
+    "Weigh the pan once and it tells you how many containers to fill and how much goes in each.",
+    "You can still choose to cook a full batch and freeze the rest.",
     "Today fits on one screen. Meals are in order through the day, with what's next highlighted.",
-    "Tap the calories and protein row for all the numbers. Tap the rice or thaw note to read all of it."
+    "Tap the calories and protein row for all the numbers."
   ]
 }

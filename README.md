@@ -85,7 +85,7 @@ Everyone in a group shares the calendar, recipes and grocery list. What you tick
 
 **Portion sizes:** a portion of 1 is the recipe as written. Each person sets a usual size under Account, and **Match portion to calories** works it out from their daily calories. Groceries add up everyone's portions. For anything cooked in one pot or pan, open the meal, type in the full weight and the empty dish's weight, and the app shows how many grams a portion is.
 
-Recipes that make several servings are cooked in full batches, with half batches added when needed. The app plans leftovers for up to four days.
+Recipes that make several servings are sized to what your group will eat over the next four days. Amounts are rounded to quarter batches where that's close, and portions stretch or shrink a little (12% at most) so nothing is left over. Open a meal to cook a different amount, such as a full batch to freeze. Weigh the finished pan and the app lists how many containers to fill for each person, and how much goes in each.
 
 ## Adding recipes
 

@@ -230,7 +230,7 @@ function plan(key = week) {
   meals.sort((a, b) => a.d - b.d || SLOTS.findIndex(s => s[0] === a.s) - SLOTS.findIndex(s => s[0] === b.s) || (a.o || 0) - (b.o || 0));
   return { key, meals, have: w.have || {}, bought: w.bought || {}, custom: Object.entries(w.custom || {}).map(([id, c]) => ({ ...c, id })) };
 }
-const bare = m => { const { id, ...rest } = m; return rest; };   // eslint-disable-line no-unused-vars
+const bare = m => { const { id, k, ...rest } = m; return rest; };   // eslint-disable-line no-unused-vars
 const stepAt = date => { let best = ''; for (const k in LOG.steps) if (k <= date && k > best) best = k; return LOG.steps[best]; };
 // Goals nobody set come from the calorie goal.
 function target(k, date = iso(new Date())) {
@@ -284,17 +284,36 @@ function before(key) {
   }
   return { food, cooked };
 }
-const usage = w => cooking(w, before(w.key).cooked);
+const usage = w => { w.sized = true; return cooking(w, before(w.key).cooked); };
+const sized = w => { if (!w.sized) usage(w); return w; };   // meals know how far their portions stretch
 // The list for the order that starts with this week.
 const groceries = w => {
   const b = before(w.key), uses = tripWeeks(w.key).map((k, i) => { const u = cooking(i ? plan(k) : w, b.cooked); rollOver(b.cooked, u); return u; });
   return shopping(w, uses, b.food).list;
 };
 
+// How much of a recipe to cook for the portions people will eat. Whole, half and quarter batches keep cans and packages
+// usable, and k says how much bigger or smaller each portion gets so the pan comes out even. When no step is close, one more
+// whole meal goes in the freezer if that rounds it out, and otherwise the amount is exact. Extra is what's left to save.
+const FIT_FROM = '2027-01-04';   // weeks before this were cooked the old way, and changing them would change what's on hand
+function fitBatch(need, y, p = 0) {
+  let best = null;
+  for (let b = .5; b <= need / y * 1.15 + .25; b += .25) {
+    const k = b * y / need, cost = Math.abs(Math.log(k)) + (b % 1 ? b % .5 ? .08 : .04 : 0);
+    if (k >= .92 && k <= 1.126 && (!best || cost < best.cost)) best = { b, k, cost };
+  }
+  if (best) return best;
+  if (need < y / 2 * .92) return { b: .5, k: 1 };
+  const more = p && fitBatch(need + p, y);
+  if (more && more.b % .5 === 0) return more;
+  const b = Math.ceil(need / y * 20 - .01) / 20;
+  return { b, k: b * y / need };
+}
+const batches = b => `${mix(b) === String(Math.round(b * 10) / 10) ? Math.round(b * 100) / 100 : mix(b)} batch${b > 1 ? 'es' : ''}`;
 // Works out when each recipe is cooked. Portions on hand are used first. Cooking then covers the next four days.
 function cooking(w, carried) {
   const use = {};
-  for (const m of w.meals) (use[m.r] ||= { list: [], made: 0, fresh: 0, batches: 0, spare: 0, cook: {}, tag: {}, covers: {}, extra: {}, lots: [] }).list.push(m);
+  for (const m of w.meals) (use[m.r] ||= { list: [], made: 0, fresh: 0, batches: 0, spare: 0, cook: {}, tag: {}, covers: {}, extra: {}, total: {}, lots: [] }).list.push(m);
   for (const [id, u] of Object.entries(use)) {
     const y = recipe(id)?.yields || 1, fresh = u.list.filter(m => !m.made && portions(m) > 0);
     let lots = (carried[id] || []).map(l => ({ ...l }));
@@ -308,14 +327,19 @@ function cooking(w, carried) {
       if (stock + .1 >= p) {
         const from = take(lots, p);
         u.tag[m.id] = m.d - from.d > 4 ? 'From the freezer' : 'Leftovers';
+        m.k = from.k;
         if (from.id) u.covers[from.id].push(m);
         return;
       }
       const need = fresh.slice(i).filter(x => x.d <= m.d + 4).reduce((t, x) => t + portions(x), 0) - stock;
-      const b = Math.max(1, Math.ceil(need / y * 2 - .1) / 2);   // at least one batch, then half batches
+      let b, k = 1;
+      if (m.b) { b = m.b; if (b * y / need >= .92 && b * y / need <= 1.126) k = b * y / need; }
+      else if (w.key >= FIT_FROM) ({ b, k } = fitBatch(need, y, p));
+      else b = Math.max(1, Math.ceil(need / y * 2 - .1) / 2);
+      if (lots.length) k = 1;   // some older portions are being used up too
       u.batches += b; u.cook[m.id] = b; u.covers[m.id] = [];
-      lots.push({ d: m.d, q: b * y, id: m.id }); take(lots, p);
-      u.tag[m.id] = b === 1 ? `Makes ${y}` : `Cook ${mix(b)} batches`;
+      lots.push({ d: m.d, q: b * y / k, id: m.id, k }); take(lots, p); m.k = k; u.total[m.id] = b * y / k;
+      u.tag[m.id] = b === 1 ? `Makes ${y}` : `Cook ${batches(b)}`;
     });
     u.lots = lots.filter(l => l.q > .001);
     u.spare = u.lots.reduce((t, l) => t + l.q, 0);
@@ -421,7 +445,7 @@ const isMine = () => viewer === ME.user.id;
 // What a meal comes to for one person. Numbers a recipe doesn't have stay out.
 function worth(m, x) {
   const r = recipe(m.r), o = {};
-  for (const [k] of NUTS) if (r?.[k] != null) o[k] = Math.round(r[k] * sizeOf(m, x));
+  for (const [k] of NUTS) if (r?.[k] != null) o[k] = Math.round(r[k] * sizeOf(m, x) * (m.k || 1));
   return o;
 }
 // Kept with the day, so later changes to the plan or the recipe don't rewrite what was eaten.
@@ -429,6 +453,7 @@ const snapshot = m => ({ n: nameFor(m), s: m.s, r: m.r, ...worth(m, ME.user) });
 const zero = () => Object.fromEntries(NUTS.map(([k]) => [k, 0]));
 // A day for the person being shown: eaten so far, and what's still planned. Only your own log is ever on this device.
 function sums(w, i) {
+  sized(w);
   const date = addDays(w.key, i), log = isMine() ? dayLog(date) : {}, ids = Object.keys(log);
   const t = { ate: zero(), plan: zero(), all: zero(), n: ids.length, missing: 0, any: ids.length > 0, left: [] };
   const add = (box, o) => { if (NUTS.some(([k]) => o[k] == null)) t.missing++; for (const [k] of NUTS) { box[k] += o[k] || 0; t.all[k] += o[k] || 0; } };
@@ -482,11 +507,12 @@ function mealNote(m, use, long) {
   const who = eaters(m), u = use[m.r], cook = u.cook[m.id], tag = u.tag[m.id], covers = u.covers[m.id] || [];
   const names = members().length > 1 && (m.who || !who.length) ? who.length ? (long ? 'For ' : '') + who.map(x => long && x.id === ME.user.id ? 'me' : label(x)).join(', ') : 'Nobody' : '';
   const also = long && covers.length ? 'Also covers ' + covers.map(x => `${DAYS[x.d]} ${SLOTS.find(y => y[0] === x.s)[1].toLowerCase()}${x.d - m.d > 4 ? ' (freeze it)' : ''}`).join(', ') : '';
-  const doing = !tag ? '' : !long || !cook ? long && (tag === 'Leftovers' || tag === 'From the freezer') ? tag + ', nothing to cook' : tag : cook === 1 ? 'Cook 1 batch' : `Cook ${mix(cook)} batches`;
+  const doing = !tag ? '' : !long || !cook ? long && (tag === 'Leftovers' || tag === 'From the freezer') ? tag + ', nothing to cook' : tag : `Cook ${batches(cook)}`;
   return [names, m.plus ? `+${mix(m.plus)} guest${m.plus > 1 ? 's' : ''}` : '', doing, also, long && u.extra[m.id] ? `${mix(u.extra[m.id])} extra portion${u.extra[m.id] > 1.05 ? 's' : ''}: eat by ${DAYS[(m.d + 4) % 7]} or freeze` : ''];
 }
 // What's planned for a day, whether or not it was eaten.
 function dayTotals(w, d) {
+  sized(w);
   const t = { ...zero(), any: false };
   for (const m of w.meals) {
     const x = m.d === d && recipe(m.r) && eats(m);
@@ -554,7 +580,7 @@ function todayView() {
   const right = o => o.cal != null ? `<i>${out(o.cal)} cal${o.protein != null ? `<small>${out(o.protein)} g protein</small>` : ''}</i>` : '';
   const line = m => {
     const x = eats(m), got = log[logKey(m)], big = m === main && !got, n = use[m.r].cook[m.id];
-    const about = [big && mine && date === now ? `Next up: ${slotName(m.s).toLowerCase()}` : slotName(m.s), cardNote(m, use, true), n && n !== 1 && recipe(m.r)?.yields > 1 ? `${mix(n)} batches` : ''].filter(Boolean).join(', ');
+    const about = [big && mine && date === now ? `Next up: ${slotName(m.s).toLowerCase()}` : slotName(m.s), cardNote(m, use, true), n && n !== 1 && recipe(m.r)?.yields > 1 ? batches(n) : ''].filter(Boolean).join(', ');
     return `<div class="ln${got ? ' ate' : ''}${big ? ' next' : ''}">${can && x ? `<label class="eat"><input type="checkbox" data-a="ate" data-id="${esc(m.id)}"${got ? ' checked' : ''} aria-label="I ate ${esc(nameFor(m))}"></label>` : ''}<button class="line" data-a="meal" data-id="${esc(m.id)}"><span><small>${esc(about)}</small><b>${esc(nameFor(m))}</b></span>${right(got || worth(m, x || { size: 1 }))}</button>${big && cookable(m) ? `<button class="go noprint" data-a="cook" data-id="${esc(m.id)}" aria-label="Start cooking ${esc(nameFor(m))}">Cook</button>` : ''}</div>`;
   };
   const shown = all.filter(eats), rest = all.filter(m => !eaters(m).length);
@@ -798,7 +824,7 @@ function paperList(k, later) {
 // One recipe card. n is batches, or portions for recipes that make one.
 function paperCard(r, n = 1, serve = 1, when = '') {
   const { same, lines } = linesFor(r, n, serve);
-  const makes = r.yields > 1 ? same ? `makes ${r.yields}` : `${mix(n)} batches, makes ${mix(n * r.yields)}` : same ? '' : `${mix(n)} portions`;
+  const makes = r.yields > 1 ? same && Math.abs(serve - 1) < .01 ? `makes ${r.yields}` : `${batches(n)}, makes ${mix(serve)}` : same ? '' : `${mix(n)} portions`;
   return `<article><h2>${esc(r.title)}</h2><p class="f1">${esc([r.time, makes, r.cal != null ? `${r.cal} cal` : '', r.protein != null ? `${r.protein} g protein` : '', r.sodium != null ? `${r.sodium.toLocaleString()} mg sodium` : ''].filter(Boolean).join(' · '))}${r.yields > 1 || !same ? ' per portion' : ''}</p>${when ? `<p class="when">${esc(when)}</p>` : ''}
     <div class="two"><ul>${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul><div><ol>${(r.steps || []).map(l => `<li>${esc(l)}</li>`).join('')}</ol>${same ? '' : '<p class="src">Amounts in the steps are for the recipe as written.</p>'}</div></div>${(r.notes || []).map(x => `<p>${esc(x)}</p>`).join('')}${r.source ? `<p class="src">${esc(r.source.text || r.source.name || r.source.url || '')}</p>` : ''}</article>`;
 }
@@ -896,19 +922,25 @@ function viewMeal(id) {
     const on = who.includes(x), z = sizeOf(m, x), label = x.id === ME.user.id ? 'Me' : x.name;
     return `<div class="eater">${group ? `<label class="check"><input type="checkbox" data-a="eat" data-id="${esc(id)}" data-u="${esc(x.id)}"${on ? ' checked' : ''}>${esc(label)}</label>` : `<span>My portion</span>`}
       <span class="stp">${x.id === ME.user.id ? `<button data-a="bump" data-v="-0.1" data-id="${esc(id)}" aria-label="Smaller portion"${on ? '' : ' disabled'}>−</button>` : ''}<input type="number" step="0.05" min="0.1" max="5" inputmode="decimal" data-a="size" data-id="${esc(id)}" data-u="${esc(x.id)}" value="${z}" aria-label="Portion size for ${esc(label)}"${on ? '' : ' disabled'}>${x.id === ME.user.id ? `<button data-a="bump" data-v="0.1" data-id="${esc(id)}" aria-label="Bigger portion"${on ? '' : ' disabled'}>+</button>` : ''}</span>
-      <small>${on && r.cal != null ? `${Math.round(r.cal * z)} cal, ${Math.round((r.protein || 0) * z)} g protein` : ''}</small></div>`;
+      <small>${on && r.cal != null ? `${Math.round(r.cal * z * (m.k || 1))} cal, ${Math.round((r.protein || 0) * z * (m.k || 1))} g protein` : ''}</small></div>`;
   }).join('');
   const one = y === 1 && !m.made && who.length > 1 ? who.find(x => x.id === mealFor) : null;
   const factor = y === 1 ? (one ? sizeOf(m, one) : p) : cook || 0;
-  const heading = m.made || !cook ? 'Ingredients (recipe as written)' : one ? `Ingredients for ${one.id === ME.user.id ? 'me' : one.name}` : y === 1 ? (p === 1 ? 'Ingredients' : `Ingredients for ${mix(p)} portions`) : cook === 1 ? 'Ingredients for one batch' : `Ingredients for ${mix(cook)} batches`;
-  const shares = who.map(x => ({ x, part: sizeOf(m, x) / (y === 1 ? p : (cook || 1) * y) })), rest = 1 - shares.reduce((t, s) => t + s.part, 0);
+  const heading = m.made || !cook ? 'Ingredients (recipe as written)' : one ? `Ingredients for ${one.id === ME.user.id ? 'me' : one.name}` : y === 1 ? (p === 1 ? 'Ingredients' : `Ingredients for ${mix(p)} portions`) : cook === 1 ? 'Ingredients for one batch' : `Ingredients for ${batches(cook)}`;
+  // Each container to fill: who it's for, how many, and its part of the pan.
+  const total = y === 1 ? p : u.total[id] || y, boxes = [], put = (name, size) => { const b = boxes.find(x => x[0] === name && Math.abs(x[1] - size) < .001); if (b) b[2]++; else boxes.push([name, size, 1]); };
+  if (cook) for (const x of y === 1 ? [m] : [m, ...u.covers[id]]) { eaters(x).forEach(z => put(z.id === ME.user.id ? 'Me' : z.name, sizeOf(x, z))); if (x.plus) put('Guests', x.plus); }
+  const rest = total - boxes.reduce((t, b) => t + b[1] * b[2], 0);
+  if (rest > .15) boxes.push(['Save for later', rest, 1]);
+  const stretch = Math.round(((m.k || 1) - 1) * 100), baked = (r.steps || []).some(t => /\b(bake|oven|pan)\b/i.test(t));
   const canSplit = cook && (who.length > 1 || y > 1) && isMeal(r);
   const me = who.find(x => x.id === ME.user.id), date = addDays(week, m.d), log = dayLog(date)[logKey(m)], notes = mealNote(m, usage(w), true).slice(2).filter(Boolean);
   open(r.name, `<p>${esc([`${LONG[m.d]} ${slotName(m.s).toLowerCase()}`, r.time].filter(Boolean).join(', '))}</p>${tiles(log || worth(m, me || { id: '', size: 1 }))}
     <div class="acts">${r.steps?.length && cook ? `<button class="main" data-a="cook" data-id="${esc(id)}">Start cooking</button>` : ''}${me && date <= iso(new Date()) ? `<button data-a="ate" data-id="${esc(id)}">${log ? 'I didn’t eat this' : 'I ate this'}</button>` : ''}<button data-a="swap" data-id="${esc(id)}">Swap meal</button></div>${notes.length ? `<p class="note">${esc(notes.join('. '))}</p>` : ''}
     ${group ? '<h3>Portions</h3>' : ''}${rows}<div class="eater"><span>Guests</span><input type="number" step="0.5" min="0" max="20" inputmode="decimal" data-a="plus" data-id="${esc(id)}" value="${m.plus || 0}" aria-label="Guest portions"><small>extra portions</small></div>`
     + (y > 1 ? `<label class="check"><input type="checkbox" data-a="made" data-id="${esc(id)}"${m.made ? ' checked' : ''}> Already made (freezer or an earlier week)</label>` : '')
-    + (canSplit ? `<h3>Split it with your scale</h3><p>Weigh the whole dish once it’s cooked${r.per?.length ? ', before adding anything it’s served with' : ''}. Weigh the dish empty too, before you start, so its weight can come off.</p><div class="grid"><label class="f">Full dish in grams<input id="pot" inputmode="numeric" placeholder="3200"></label><label class="f">Empty dish in grams<input id="tare" inputmode="numeric" placeholder="0" value="${store.get('mp-tare', '') || ''}"></label></div><ul id="split" data-s="${esc(JSON.stringify([...(y > 1 ? [['Each portion', 1 / (cook * y)]] : []), ...shares.map(s => [s.x.id === ME.user.id ? 'Me' : s.x.name, s.part]), ...(rest > .03 ? [[y > 1 && !m.plus ? 'Save for later' : m.plus && y === 1 ? 'Guests' : 'Everything else', rest]] : [])]))}"></ul>` : '')
+    + (y > 1 && cook ? `<label class="f">How much to cook<select data-a="batch" data-id="${esc(id)}"><option value="">Fit our portions${m.b ? '' : ` (${batches(cook)})`}</option>${[.5, 1, 1.5, 2, 3].map(b => `<option value="${b}"${m.b === b ? ' selected' : ''}>${batches(b)}, ${mix(b * y)} portions</option>`).join('')}</select></label>${stretch ? `<p class="hint">Portions are ${Math.abs(stretch)}% ${stretch > 0 ? 'bigger' : 'smaller'} than usual so the food comes out even. The calories here include that.</p>` : ''}${baked && Math.abs(cook - 1) > .2 ? `<p class="hint">${cook < 1 ? 'This is less than a full recipe. Use a smaller pan and check it early.' : 'This is more than a full recipe. Use two pans or a bigger one, and allow extra time.'}</p>` : ''}` : '')
+    + (canSplit ? `<h3>Split it with your scale</h3><p>Weigh the whole dish once it’s cooked${r.per?.length ? ', before adding anything it’s served with' : ''}. Weigh the dish empty too, before you start, so its weight can come off.</p><div class="grid"><label class="f">Full dish in grams<input id="pot" inputmode="numeric" placeholder="3200"></label><label class="f">Empty dish in grams<input id="tare" inputmode="numeric" placeholder="0" value="${store.get('mp-tare', '') || ''}"></label></div><ul id="split" data-s="${esc(JSON.stringify(boxes.map(([n, q, c]) => [n, q / total, c])))}"></ul>` : '')
     + (u.tag[id] === 'Leftovers' ? `<p class="note">This uses leftovers from an earlier meal, so there’s nothing to cook.</p>` : u.tag[id] === 'From the freezer' ? '<p class="note">This uses portions you froze. Move them to the fridge the day before.</p>' : '')
     + (m.fresh || ['Leftovers', 'From the freezer'].includes(u.tag[id]) ? `<label class="check"><input type="checkbox" data-a="fresh" data-id="${esc(id)}"${m.fresh ? ' checked' : ''}> I don’t have these leftovers, cook it fresh</label>` : '')
     + (y === 1 && who.length > 1 ? `<div class="chips" role="group" aria-label="Show amounts for">${[['all', 'Everyone'], ...who.map(x => [x.id, x.id === ME.user.id ? 'Me' : x.name])].map(([v, l]) => `<button data-a="amounts" data-id="${esc(id)}" data-v="${esc(v)}" aria-pressed="${v === (one ? one.id : 'all')}">${esc(l)}</button>`).join('')}</div>` : '')
@@ -920,7 +952,7 @@ function drawSplit() {
   const el = $('#split');
   if (!el) return;
   const full = num($('#pot').value), tare = num($('#tare').value) || 0, g = full > tare ? full - tare : 0;
-  el.innerHTML = JSON.parse(el.dataset.s).map(([n, part]) => `<li>${esc(n)}: <b>${g ? Math.round(g * part).toLocaleString() + ' g' : Math.round(part * 100) + '%'}</b></li>`).join('');
+  el.innerHTML = JSON.parse(el.dataset.s).map(([n, part, c]) => `<li>${esc(n)}: ${c > 1 ? `${c} portions of ` : ''}<b>${g ? Math.round(g * part).toLocaleString() + ' g' : Math.round(part * 100) + '%'}</b></li>`).join('');
 }
 const presetMeals = v => seed.presets[v].days.flatMap((day, i) => SLOTS.flatMap(([s]) => day[s].map(m => ({ d: i, s, ...m }))));
 function fillDialog(only) {
@@ -1065,7 +1097,7 @@ function stepTimes(step) {
 const timeName = s => s % 3600 === 0 ? `${s / 3600} hour` : s % 60 === 0 ? `${s / 60} minute` : `${s} second`;
 function startCooking(r, m) {
   let n = 1, serve = 1;
-  if (m) { const cook = usage(plan())[m.r].cook[m.id], p = portions(m); n = r.yields > 1 ? cook || 1 : p; serve = r.yields > 1 ? (cook || 1) * r.yields : p; if (m.made || !cook) n = serve = 1; }
+  if (m) { const cook = usage(plan())[m.r].cook[m.id], p = portions(m); n = r.yields > 1 ? cook || 1 : p; serve = r.yields > 1 ? usage(plan())[m.r].total[m.id] || r.yields : p; if (m.made || !cook) n = serve = 1; }
   onStove = { r, ...linesFor(r, n, serve), at: 0 };
   drawCook();
   navigator.wakeLock?.request('screen').then(l => { wake = l; }, () => {});
@@ -1420,7 +1452,7 @@ function setMeal(id, edit) {
   edit(m);
   change([ref('meals', id), m]);
   const date = addDays(week, m.d), key = logKey({ id }), had = dayLog(date)[key];
-  if (had && eaters(m).some(x => x.id === ME.user.id)) logChange([['days', date, key], snapshot({ ...m, id })]);   // a ticked meal follows its portion size
+  if (had && eaters(m).some(x => x.id === ME.user.id)) logChange([['days', date, key], snapshot(sized(plan()).meals.find(x => x.id === id))]);   // a ticked meal follows its portion size
   render(); viewMeal(id);
 }
 // Records what was bought, not just that it was, so the rest of the package counts next week.
@@ -1442,7 +1474,7 @@ const act = {
   shelf(d) { shelf = d.v; kind = ''; quick = big = false; render(); },
   // ----- what you ate, all private -----
   ate(d) {
-    const m = plan().meals.find(x => x.id === d.id), date = addDays(week, m.d), had = dayLog(date)[logKey(m)], from = $('#dlg').open;
+    const m = sized(plan()).meals.find(x => x.id === d.id), date = addDays(week, m.d), had = dayLog(date)[logKey(m)], from = $('#dlg').open;
     logChange([['days', date, logKey(m)], had ? null : snapshot(m)]); render(); close();
     if (from) toast(had ? 'Taken off' : `Counted for ${date === iso(new Date()) ? 'today' : LONG[m.d]}`);
   },
@@ -1487,7 +1519,7 @@ const act = {
   printbook() { const list = picked(); toPaper(paperBook(list)); },
   pick(d) { pick(+d.d, d.s); },
   put(d) {
-    if (picking.swap) { setMeal(picking.swap, m => { m.r = d.id; delete m.made; delete m.fresh; }); close(); return toast('Meal swapped'); }
+    if (picking.swap) { setMeal(picking.swap, m => { m.r = d.id; delete m.made; delete m.fresh; delete m.b; }); close(); return toast('Meal swapped'); }
     const ids = chosen(); if (!ids.length) return toast('Pick at least one person'); change([ref('meals', newId('m')), { d: picking.d, s: picking.s, r: d.id, o: Date.now(), ...(whoList(ids) ? { who: ids } : {}) }]); render(); close();
   },
   meal(d) { mealFor = 'all'; viewMeal(d.id); },
@@ -1504,7 +1536,7 @@ const act = {
     // Without the Fill week window open it means everyone.
     const asked = $('#dlg').open, ids = asked ? chosen() : members().map(m => m.id), all = ids.length === members().length, both = d.v === 'trip', to = both ? tripWeeks() : [week];
     if (!asked && to.some(k => plan(k).meals.some(notExtra)) && !confirm(both ? 'Replace these two weeks of meals with the two before?' : 'Replace this week’s meals with last week’s?')) return;
-    const old = to.map(k => plan(addDays(k, -7 * to.length)).meals.filter(notExtra).map(m => { const { id, fresh, ...x } = m, who = eaters(m).map(y => y.id).filter(y => ids.includes(y)); if (all) { if (!m.who) delete x.who; } else { x.who = who; delete x.plus; } return who.length || (all && m.plus) ? x : null; }).filter(Boolean));
+    const old = to.map(k => plan(addDays(k, -7 * to.length)).meals.filter(notExtra).map(m => { const { id, fresh, b, ...x } = m, who = eaters(m).map(y => y.id).filter(y => ids.includes(y)); if (all) { if (!m.who) delete x.who; } else { x.who = who; delete x.plus; } return who.length || (all && m.plus) ? x : null; }).filter(Boolean));
     if (!old.some(l => l.length)) return toast(both ? 'The two weeks before are empty' : 'Last week is empty');
     to.forEach((k, i) => old[i].length && refill(ids, notExtra, old[i], k));
   },
@@ -1519,6 +1551,7 @@ const act = {
     render(); toast(d.v ? 'Those leftovers now count' : 'All ticked off');
   },
   skipweek(d) { store.set('mp-skip', [...store.get('mp-skip', []), gid + d.v].slice(-30)); render(); },
+  batch(d, el) { const v = num(el.value); setMeal(d.id, m => { if (v) m.b = v; else delete m.b; }); },
   fresh(d, el) { setMeal(d.id, m => { if (el.checked) m.fresh = true; else delete m.fresh; }); },
   have(d) {
     if (!items()[d.k].staple) return haveDialog(d.k);
@@ -1585,7 +1618,7 @@ document.addEventListener('click', e => { const el = e.target.closest('[data-a]'
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.matches('input[type=checkbox][data-a]')) act[el.dataset.a](el.dataset, el);
-  else if (el.matches('input[type=number][data-a]')) act[el.dataset.a](el.dataset, el);
+  else if (el.matches('input[type=number][data-a],select[data-a]')) act[el.dataset.a](el.dataset, el);
   else if (el.id === 'pickall') pickList();
   else if (el.id === 'picks-slot') { picking.s = el.value; pickList(); }
   else if (el.id === 'files') readFiles([...el.files]);
